@@ -3,18 +3,7 @@ import { loadWasm, parseRaw } from "./wasm.js";
 
 // ─── Type re-exports ─────────────────────────────────────────────────────────
 
-export type {
-  Assign,
-  CallExprNode,
-  CmdSubst,
-  FuncDecl,
-  Redirect,
-  ShellFile,
-  ShellNode,
-  Stmt,
-  Word,
-  WordPart,
-} from "./types.js";
+export type * from "./types.js";
 export type { Visitor } from "./walk.js";
 
 // ─── Walker + extractors (BUG-006: filter options) ───────────────────────────
@@ -37,6 +26,7 @@ export { walk } from "./walk.js";
 export {
   type ArgFragment,
   DYNAMIC,
+  GLOBAL_VALUE_FLAGS,
   isDynamic,
   isResolved,
   type ResolvedArg,

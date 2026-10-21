@@ -383,7 +383,7 @@ function isCombinedShortFlag(s: string): boolean {
  *  Limitations (documented in BUG-000):
  *    - The match is on the literal first arg; full paths like
  *      `/usr/bin/git` will not look up the `git` row. */
-const GLOBAL_VALUE_FLAGS: Readonly<Record<string, ReadonlySet<string>>> = {
+export const GLOBAL_VALUE_FLAGS: Readonly<Record<string, ReadonlySet<string>>> = {
   git: new Set([
     "-C",
     "-c",

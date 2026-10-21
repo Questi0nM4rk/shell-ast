@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Features
+
+- **api:** Export `GLOBAL_VALUE_FLAGS` and every AST node type (`LitNode`, `BinaryCmd`, `ParamExp`, ...) from the package entry
+
 ### Bug Fixes
 
 - **flags:** A value flag glued to its value (`git -C/tmp`, `git -C$DIR`, `git -C"$X"`, `make -j4`) resolves like the spaced form; a dynamic `--git-dir=$G` keeps its flag. Closes a silent bypass where `git -C$DIR worktree add` moved the subcommand to `args[1]`
