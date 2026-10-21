@@ -230,7 +230,7 @@ A single-letter flag glued to its value resolves like the spaced form: `git -C/t
 the flag plus its value (`["/tmp"]` or `[DYNAMIC]`) and leave the subcommand at `args[0]`. A dynamic `--flag=$X` keeps
 the flag name and a `DYNAMIC` value. A static `--flag=/x` keeps its original token in `flags`, as before.
 
-### Built-in default tools (v0.8.0)
+### Built-in default tools (v0.8.0; helm to ansible-playbook added v0.8.1-beta.1)
 
 | Tool | Value-taking flags (built-in) |
 |---|---|
@@ -246,6 +246,16 @@ the flag name and a `DYNAMIC` value. A static `--flag=/x` keeps its original tok
 | `npm` | `--prefix`, `--registry`, `--workspace`, `-w`, `--userconfig`, `--globalconfig` |
 | `cargo` | `--config`, `--color` |
 | `gh` | `-R`, `--repo`, `--hostname` |
+| `helm` | `-n`, `--namespace`, `--kube-context`, `--kubeconfig`, `--kube-token`, `--kube-apiserver`, `--kube-as-user`, `--kube-as-group`, `--kube-ca-file`, `--kube-tls-server-name`, `--burst-limit`, `--qps`, `--color`, `--colour`, `--content-cache`, `--registry-config`, `--repository-cache`, `--repository-config` |
+| `pnpm` | `-C`, `--dir`, `--filter`, `--filter-prod`, `--test-pattern` |
+| `bun` | `--cwd`, `--config`, `-c`, `--env-file` |
+| `pip` | `--python`, `--cache-dir`, `--proxy`, `--retries`, `--timeout` |
+| `uv` | `--directory`, `--project`, `--cache-dir`, `--config-file`, `--color` |
+| `yarn` | `--cwd`, `--cache-folder`, `--modules-folder` (classic; berry takes a path positional instead) |
+| `az` | `--subscription`, `--output`, `-o`, `--query` |
+| `glab` | `-R`, `--repo`, `--hostname` |
+| `kustomize` | `--load-restrictor`, `--load_restrictor`, `--helm-command` |
+| `ansible-playbook` | `-i`, `-e`, `--extra-vars`, `-u`, `-c`, `-T`, `-l`, `-t`, `-f`, `-M`, `--private-key`, `--ssh-common-args`, `--sftp-extra-args`, `--scp-extra-args`, `--ssh-extra-args`, `--connection-password-file`, `--become-method`, `--become-user`, `--become-password-file`, `--skip-tags`, `--vault-id`, `--vault-password-file`, `--start-at-task` |
 
 ### The escape hatch — `ResolveFlagsOptions.globalFlags`
 

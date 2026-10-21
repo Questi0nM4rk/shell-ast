@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **wrappers:** `xargs [opts] cmd` is a wrapper, so `find | xargs -0 -I{} rm {}` unwraps to `rm`; `env -S STR` / `--split-string` unwraps as a `wrapped-script`
 - **wrappers:** `findExecCalls` returns every `-exec` / `-execdir` / `-ok` / `-okdir` clause of a `find` call as a synthetic CallExpr, for `resolveFlags` / `unwrapDeep`
+- **flags:** Add `helm`, `pnpm`, `bun`, `pip`, `uv`, `yarn`, `az`, `glab`, `kustomize` and `ansible-playbook` to `GLOBAL_VALUE_FLAGS`, each flag read from the tool's docs (sources in `tests/global-flags-more-tools.test.ts`). Plain `ansible` is not covered: only the `ansible-playbook` synopsis was verified
 - **api:** Export `GLOBAL_VALUE_FLAGS` and every AST node type (`LitNode`, `BinaryCmd`, `ParamExp`, ...) from the package entry
 
 ### Bug Fixes
