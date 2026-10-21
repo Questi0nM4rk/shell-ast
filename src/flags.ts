@@ -599,7 +599,9 @@ function splitGluedValueFlag(
   if (prefix.startsWith("--")) return null;
   const name = prefix.slice(0, 2);
   if (!valueFlags.has(name)) return null;
-  if (!dynamicTail && prefix.length === 2) return null; // exact flag: space form
+  // A bare literal flag is the space form; a quoted empty suffix (`-C""`)
+  // is glued to an empty value.
+  if (!dynamicTail && prefix.length === 2 && frags.length === 1) return null;
   return { name, value: dynamicTail ? DYNAMIC : prefix.slice(2) };
 }
 
@@ -644,7 +646,11 @@ export function resolveFlags(
     const lit = wordToLit(word);
     // Glued value flag (`-C/tmp`, `-C$DIR`, `--git-dir=$G`): same result as
     // the spaced form, so the subcommand keeps its position in args.
-    if (!endOfFlags && lit !== "--" && !(lit !== null && valueFlags.has(lit))) {
+    if (
+      !endOfFlags &&
+      lit !== "--" &&
+      !(lit !== null && valueFlags.has(lit) && word.parts.length === 1)
+    ) {
       const glued = splitGluedValueFlag(word, valueFlags);
       if (glued && !lit?.startsWith("--")) {
         flags.push(glued.name);

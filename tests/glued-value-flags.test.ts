@@ -128,3 +128,13 @@ describe("through wrappers", () => {
     expect(last.args).toEqual(["worktree", "add", "x"]);
   });
 });
+
+describe("glued value flag with an empty quoted suffix", () => {
+  test(`git -C"" status keeps status as the subcommand`, async () => {
+    const call = await firstCall(`git -C"" status`);
+    const r = resolveFlags(call);
+    expect(r?.flags).toEqual(["-C"]);
+    expect(r?.flagValues).toEqual({ "-C": [""] });
+    expect(r?.args).toEqual(["status"]);
+  });
+});

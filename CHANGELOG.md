@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **wrappers:** Wrappers are looked up by basename, so `/usr/bin/sudo rm -rf /`, `/bin/bash -c "rm -rf /"`, `/usr/bin/xargs rm` and `./env rm` unwrap like the bare name. Before, only the literal name matched: a wrapper called by path came back `plain`, while `sudo /usr/bin/env rm` unwrapped. The `wrapped` layer keeps the path as written in `wrapper` / `cmd`
 - **wrappers:** Short-flag clusters are read letter by letter. `bash -lc`, `bash -ec`, `sh -xc` and `su -lc` surface their script, `sh -c"..."` / `su -c"..."` keep a glued script, and a cluster ending in a value flag (`sudo -Eu root rm`, `doas -nu root rm`, `env -iC /tmp rm`, `xargs -0n 1 rm`) consumes its value instead of taking it as the inner command. `exec -a NAME cmd` skips NAME, and `builtin` is a wrapper, so `builtin eval "..."` reaches the script
 - **flags:** A command named like an `Object.prototype` member (`toString`, `constructor`, `__proto__`) no longer throws in `resolveFlags` or `unwrapCall`; the wrapper and value-flag tables are read by own key
+- **flags:** A value flag glued to an empty quoted suffix (`git -C"" status`) takes the empty value, so `status` stays in `args`; before it was swallowed as the flag's value
 
 ## [0.8.1-beta.0] - 2026-10-12
 
