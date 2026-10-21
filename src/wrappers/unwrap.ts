@@ -59,13 +59,38 @@ function isAssignment(lit: string): boolean {
 /** True when a word is one of the options whose value is code in a language we
  *  do not parse (`vim -c '!cmd'`, `gdb -ex 'shell cmd'`). */
 function runsOpaqueCode(call: CallExprNode, opaque: OpaqueArgs): boolean {
-  for (const w of call.args.slice(1)) {
-    const lit = wordToLit(w);
+  const words = call.args.slice(1);
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i];
+    const lit = word ? wordToLit(word) : null;
     if (lit === null) continue;
     if (lit === "--") return false;
     if (opaque.flags.has(lit) || opaque.flags.has(lit.split("=")[0] ?? lit))
       return true;
     if (opaque.plus && lit.length > 1 && lit.startsWith("+")) return true;
+    if (opaque.clusters && /^-[A-Za-z0-9]+$/.test(lit)) {
+      for (const ch of lit.slice(1)) {
+        if (opaque.clusters.stop.includes(ch)) break;
+        if (opaque.clusters.letters.includes(ch)) return true;
+      }
+    }
+    if (
+      opaque.programPattern &&
+      !lit.startsWith("-") &&
+      opaque.programPattern.test(lit)
+    )
+      return true;
+    const code = opaque.optionCode;
+    if (code) {
+      const flag = [...code.flags].find((f) => lit === f || lit.startsWith(f));
+      if (flag) {
+        const next = words[i + 1];
+        const value =
+          lit === flag ? (next ? wordToLit(next) : undefined) : lit.slice(flag.length);
+        if (value === null || (value !== undefined && code.pattern.test(value)))
+          return true;
+      }
+    }
   }
   return false;
 }
@@ -148,6 +173,7 @@ export function unwrapCall(
   const rawArgs = call.args.slice(1);
   let leadingRemaining = schema.leadingPositionals ?? 0;
   let shellMode = false;
+  let subcommandSeen = false;
   const lookupChars = schema.lookupFlagChars;
   let i = 0;
   while (i < rawArgs.length) {
@@ -208,6 +234,14 @@ export function unwrapCall(
       i++;
       continue;
     }
+    // `npm exec`, `pnpm dlx`: the subcommand that runs a program is skipped;
+    // any other (`npm install`) runs nothing.
+    if (schema.subcommands && !subcommandSeen) {
+      if (!schema.subcommands.has(lit)) return plain(resolved);
+      subcommandSeen = true;
+      i++;
+      continue;
+    }
     // Leading positional(s): su/gosu user, timeout duration. Skip them.
     if (leadingRemaining > 0 && (!schema.leadingNumeric || /^[0-9]+$/.test(lit))) {
       leadingRemaining--;
@@ -222,7 +256,7 @@ export function unwrapCall(
     break; // inner command
   }
 
-  if (i >= rawArgs.length) {
+  if (i >= rawArgs.length || (schema.subcommands && !subcommandSeen)) {
     // Wrapper-named but no inner command found. Not really wrapping.
     return {
       kind: "plain",

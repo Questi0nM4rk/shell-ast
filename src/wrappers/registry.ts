@@ -82,6 +82,11 @@ export interface WrapperSchema {
    *  (`echo x | bash`, `echo x | fish`). `findStdinScripts` follows a pipe or
    *  redirect into it; `flagsWithArg` says which options take a value. */
   stdinShell?: boolean;
+  /** The wrapper is a package manager that runs a program only under one of
+   *  these subcommands (`npm exec`, `pnpm dlx`, `yarn exec`). The first
+   *  non-option word must be one of them and is skipped; any other word
+   *  (`npm install`) leaves the call `plain`. */
+  subcommands?: ReadonlySet<string>;
   /** xargs: `-I R`, `-iR`, `--replace[=R]` name a replacement string; inner
    *  words holding it are filled from stdin, so they are not literals. */
   replaceString?: boolean;
@@ -284,6 +289,126 @@ export const WRAPPERS: Readonly<Record<string, WrapperSchema>> = {
     longEq: true,
     gluedValueChars: "eil",
     replaceString: true,
+  },
+  //   Package runners: `npx [opts] pkg args`, `bunx pkg args`. The package's own
+  //   binary is the inner command, so `npx rm -rf x` runs `rm`. `npx -c STR`
+  //   runs STR in a shell.
+  npx: {
+    flagsWithArg: new Set([
+      "-p",
+      "--package",
+      "-w",
+      "--workspace",
+      "--prefix",
+      "--cache",
+      "--userconfig",
+      "--registry",
+    ]),
+    longEq: true,
+    commandFlag: "-c",
+    commandLongFlag: "--call",
+  },
+  bunx: { flagsWithArg: new Set(["-p", "--package"]), longEq: true },
+  //   `npm exec` / `npm x`, `pnpm exec` / `pnpm dlx`, `yarn exec` / `yarn dlx`.
+  //   Only these subcommands run a program; `npm install rm` stays plain.
+  npm: {
+    flagsWithArg: new Set([
+      "-p",
+      "--package",
+      "-w",
+      "--workspace",
+      "--prefix",
+      "--cache",
+      "--userconfig",
+      "--registry",
+    ]),
+    longEq: true,
+    commandFlag: "-c",
+    commandLongFlag: "--call",
+    subcommands: new Set(["exec", "x"]),
+  },
+  //   pnpm exec -c / --shell-mode runs the words as one shell command.
+  pnpm: {
+    flagsWithArg: new Set(["-C", "--dir", "-F", "--filter", "--reporter"]),
+    longEq: true,
+    shellFlags: new Set(["-c", "--shell-mode"]),
+    subcommands: new Set(["exec", "dlx"]),
+  },
+  yarn: {
+    flagsWithArg: new Set(["--cwd", "-p", "--package"]),
+    longEq: true,
+    subcommands: new Set(["exec", "dlx"]),
+  },
+  //   ssh [opts] HOST [COMMAND]: the remote shell runs the words joined by
+  //   spaces, so they are a script. No COMMAND is a login and stays plain. The
+  //   local-command options (-o ProxyCommand=...) are in OPAQUE_ARG_COMMANDS.
+  ssh: {
+    flagsWithArg: new Set([
+      "-B",
+      "-b",
+      "-c",
+      "-D",
+      "-E",
+      "-e",
+      "-F",
+      "-I",
+      "-i",
+      "-J",
+      "-L",
+      "-l",
+      "-m",
+      "-O",
+      "-o",
+      "-p",
+      "-Q",
+      "-R",
+      "-S",
+      "-W",
+      "-w",
+    ]),
+    longEq: false,
+    leadingPositionals: 1,
+    scriptFromRest: "concat",
+  },
+  //   GNU parallel [opts] COMMAND ARGS ::: INPUTS: the command is run through a
+  //   shell. The `:::` words stay in the script, as extra arguments.
+  parallel: {
+    flagsWithArg: new Set([
+      "-j",
+      "--jobs",
+      "-a",
+      "--arg-file",
+      "-S",
+      "--sshlogin",
+      "--sshloginfile",
+      "--slf",
+      "-N",
+      "-n",
+      "--max-args",
+      "-L",
+      "-l",
+      "--max-lines",
+      "-I",
+      "-d",
+      "--delimiter",
+      "--colsep",
+      "-C",
+      "--results",
+      "--joblog",
+      "--retries",
+      "--timeout",
+      "--delay",
+      "--workdir",
+      "--wd",
+      "-E",
+      "--eof",
+      "--load",
+      "--memfree",
+      "--tmpdir",
+      "--env",
+    ]),
+    longEq: true,
+    scriptFromRest: "concat",
   },
   //   trap [-lp] [--] ACTION SIGNAL...: ACTION is shell code that runs on the
   //   signal; -l / -p only list, so nothing is wrapped.
@@ -586,6 +711,16 @@ export interface OpaqueArgs {
   flags: ReadonlySet<string>;
   /** A word starting with `+` is a command too (`vim +'!cmd'`). */
   plus?: boolean;
+  /** Short-flag clusters carrying one of `letters` before any `stop` letter
+   *  (whose value is glued on) hold a program: `perl -lne`, `python -Bc`. */
+  clusters?: { letters: string; stop: string };
+  /** A flag whose value is code only when it matches `pattern` (`ssh -o
+   *  ProxyCommand=...`); the value is the next word or glued to a short flag.
+   *  A dynamic value counts as code. */
+  optionCode?: { flags: ReadonlySet<string>; pattern: RegExp };
+  /** An awk program is a positional word: any word not starting with `-`
+   *  that matches this runs a command (`system(...)`, `| "cmd"`). */
+  programPattern?: RegExp;
 }
 
 const VIM_OPAQUE: OpaqueArgs = { flags: new Set(["-c", "--cmd"]), plus: true };
@@ -604,6 +739,21 @@ const GDB_OPAQUE: OpaqueArgs = {
   ]),
 };
 
+const PYTHON_OPAQUE: OpaqueArgs = {
+  flags: new Set(["-c"]),
+  clusters: { letters: "c", stop: "mWXQ" },
+};
+const PERL_OPAQUE: OpaqueArgs = {
+  flags: new Set(["-e", "-E"]),
+  clusters: { letters: "eE", stop: "iIMmxdDVCF" },
+};
+const RUBY_OPAQUE: OpaqueArgs = {
+  flags: new Set(["-e"]),
+  clusters: { letters: "e", stop: "IrCKEFix" },
+};
+const NODE_OPAQUE: OpaqueArgs = { flags: new Set(["-e", "--eval", "-p", "--print"]) };
+const AWK_OPAQUE: OpaqueArgs = { flags: new Set(), programPattern: /\bsystem\s*\(|\|/ };
+
 export const OPAQUE_ARG_COMMANDS: Readonly<Record<string, OpaqueArgs>> = {
   vim: VIM_OPAQUE,
   vi: VIM_OPAQUE,
@@ -613,13 +763,36 @@ export const OPAQUE_ARG_COMMANDS: Readonly<Record<string, OpaqueArgs>> = {
   gvim: VIM_OPAQUE,
   gdb: GDB_OPAQUE,
   fish: { flags: new Set(["-C", "--init-command"]) },
+  // Interpreters of a language this library does not parse: an inline program
+  // (`python -c`, `perl -e`, `node -e`, `awk 'BEGIN{system(...)}'`) is marked,
+  // not emulated. A script file (`python x.py`) is not an inline program.
+  python: PYTHON_OPAQUE,
+  python2: PYTHON_OPAQUE,
+  python3: PYTHON_OPAQUE,
+  perl: PERL_OPAQUE,
+  ruby: RUBY_OPAQUE,
+  node: NODE_OPAQUE,
+  nodejs: NODE_OPAQUE,
+  php: { flags: new Set(["-r"]) },
+  lua: { flags: new Set(["-e"]) },
+  awk: AWK_OPAQUE,
+  gawk: AWK_OPAQUE,
+  mawk: AWK_OPAQUE,
+  nawk: AWK_OPAQUE,
+  ssh: {
+    flags: new Set(),
+    optionCode: {
+      flags: new Set(["-o"]),
+      pattern: /^\s*(?:proxycommand|localcommand|knownhostscommand)\b/i,
+    },
+  },
 };
 
 /** The opaque-option table for a command name, or undefined. Own keys only. */
 export function lookupOpaqueArgs(name: string): OpaqueArgs | undefined {
-  return Object.hasOwn(OPAQUE_ARG_COMMANDS, name)
-    ? OPAQUE_ARG_COMMANDS[name]
-    : undefined;
+  // `python3.12`, `python3.11` are the python entry.
+  const key = /^python[0-9.]+$/.test(name) ? "python" : name;
+  return Object.hasOwn(OPAQUE_ARG_COMMANDS, key) ? OPAQUE_ARG_COMMANDS[key] : undefined;
 }
 
 /** The schema for a command name, or undefined. Own keys only, so a command

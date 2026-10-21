@@ -46,6 +46,7 @@ import type { StdinScript } from "./stdin-scripts.js";
 import { findStdinScriptsParsed as _findStdinScriptsParsedInternal } from "./stdin-scripts.js";
 import type { CallExprNode, ShellNode } from "./types.js";
 
+export { type AliasUse, findAliasUses } from "./alias-uses.js";
 export type {
   CustomWrapperResolution,
   CustomWrapperResolver,
@@ -193,6 +194,35 @@ export async function parse(
     );
   }
 
+  try {
+    return parseWasm(src, dialect, options);
+  } catch (err) {
+    // mvdan/sh rejects a line continuation between `$` and `(` / `{`, which
+    // bash accepts (`echo $\<newline>(rm x)` is `$(rm x)`). Move the
+    // continuation behind the bracket: same length, same line count.
+    if (!(err instanceof ParseSyntaxError) || !SPLIT_EXPANSION.test(src)) throw err;
+    try {
+      return parseWasm(
+        src.replaceAll(
+          new RegExp(SPLIT_EXPANSION, "g"),
+          (_m, cont: string, open: string) => `$${open}${cont}`
+        ),
+        dialect,
+        options
+      );
+    } catch {
+      throw err;
+    }
+  }
+}
+
+const SPLIT_EXPANSION = /\$((?:\\\n)+)([({])/;
+
+function parseWasm(
+  src: string,
+  dialect: "bash" | "posix" | "mksh",
+  options: ParseOptions
+): ShellFile {
   const json = parseRaw(src, dialect, options.splitBraces);
   const parsed = JSON.parse(json) as Record<string, unknown>;
   // biome-ignore lint/complexity/useLiteralKeys: noPropertyAccessFromIndexSignature forbids .error on Record<>

@@ -29,6 +29,7 @@ import { walk } from "./walk.js";
 import { lookupWrapper, type WrapperSchema } from "./wrappers/registry.js";
 import type { UnwrapOptions } from "./wrappers/unwrap.js";
 import { unwrapDeep } from "./wrappers/unwrap-deep.js";
+import { unwrapDeepParsed } from "./wrappers/unwrap-deep-async.js";
 
 /** A shell that reads its script from stdin. */
 export interface StdinScript {
@@ -298,6 +299,23 @@ function producedText(original: CallExprNode, stmt: Stmt): string | typeof DYNAM
  *  }
  *  ``` */
 export function findStdinScripts(ast: ShellNode, opts?: UnwrapOptions): StdinScript[] {
+  return collect(ast, opts);
+}
+
+/** A call that had stdin fed to it, and what the feed is. */
+interface FedCall {
+  call: CallExprNode;
+  feed: Feed;
+}
+
+/** `findStdinScripts` for `ast`. `inherited` is a feed the whole file receives
+ *  (the script of `bash -c`), and `fedCalls` collects every call a feed reached. */
+function collect(
+  ast: ShellNode,
+  opts?: UnwrapOptions,
+  inherited?: Feed,
+  fedCalls?: FedCall[]
+): StdinScript[] {
   const out: StdinScript[] = [];
   const seen = new Set<string>();
   const add = (
@@ -306,6 +324,7 @@ export function findStdinScripts(ast: ShellNode, opts?: UnwrapOptions): StdinScr
     script: string | typeof DYNAMIC,
     producer?: CallExprNode
   ) => {
+    fedCalls?.push({ call, feed: { source, script, ...(producer && { producer }) } });
     const shell = stdinShell(call, opts);
     if (shell === undefined) return;
     // A function body is scanned once per call that feeds it, and once bare.
@@ -341,6 +360,13 @@ export function findStdinScripts(ast: ShellNode, opts?: UnwrapOptions): StdinScr
     // What each statement inherits on stdin from the compound or pipe around it.
     const fed = new Map<Stmt, Feed>();
     if (rootFeed && root.type === "Stmt") fed.set(root, rootFeed);
+    // A script's statements share its stdin: the text stays literal only for
+    // the one statement of a one-statement script.
+    if (rootFeed && root.type === "File") {
+      const f: Feed =
+        root.stmts.length === 1 ? rootFeed : { ...rootFeed, script: DYNAMIC };
+      for (const stmt of root.stmts) fed.set(stmt, f);
+    }
     walk(root, {
       Stmt(stmt) {
         const r = stdinRedirect(stmt);
@@ -414,7 +440,7 @@ export function findStdinScripts(ast: ShellNode, opts?: UnwrapOptions): StdinScr
     }
   };
 
-  scan(ast);
+  scan(ast, inherited);
   return out.sort((a, b) => a.shellCall.pos.offset - b.shellCall.pos.offset);
 }
 
@@ -430,13 +456,30 @@ function isBareExec(call: CallExprNode): boolean {
 
 /** `findStdinScripts` plus `innerAst` for every literal script that parses,
  *  so a consumer runs `findCalls(s.innerAst)` on what the shell will execute.
- *  `parse` is threaded in, as in `unwrapCallParsed`, to avoid a cycle. */
+ *  `parse` is threaded in, as in `unwrapCallParsed`, to avoid a cycle.
+ *
+ *  Also follows stdin into a script a fed call runs: `bash -c 'sh' <<< x`,
+ *  `echo x | env -S 'sh -s'`, `echo x | bash -c 'exec sh'` report the inner `sh`
+ *  (the sync `findStdinScripts` cannot, it does not parse). Those entries come
+ *  after the ones of `ast`, and their `shellCall` belongs to the script's own
+ *  AST, not to `ast`. */
 export async function findStdinScriptsParsed(
   ast: ShellNode,
   parse: (src: string) => Promise<ShellFile>,
   opts?: UnwrapOptions
 ): Promise<StdinScript[]> {
-  const found = findStdinScripts(ast, opts);
+  const fedCalls: FedCall[] = [];
+  const found = collect(ast, opts, undefined, fedCalls);
+  // `fedCalls` grows as inner scripts are scanned; the cap stops a runaway chain.
+  for (let k = 0; k < fedCalls.length && k < MAX_FED_CALLS; k++) {
+    const { call, feed } = fedCalls[k] as FedCall;
+    const layer = (await unwrapDeepParsed(call, parse, opts)).find(
+      (u) => u.kind === "wrapped-script"
+    );
+    if (layer?.kind === "wrapped-script" && layer.innerAst) {
+      found.push(...collect(layer.innerAst, opts, feed, fedCalls));
+    }
+  }
   for (const s of found) {
     if (s.script === DYNAMIC) continue;
     try {
@@ -447,3 +490,5 @@ export async function findStdinScriptsParsed(
   }
   return found;
 }
+
+const MAX_FED_CALLS = 1000;
