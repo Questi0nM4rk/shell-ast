@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **wrappers:** Short-flag clusters are read letter by letter. `bash -lc`, `bash -ec`, `sh -xc` and `su -lc` surface their script, `sh -c"..."` / `su -c"..."` keep a glued script, and a cluster ending in a value flag (`sudo -Eu root rm`, `doas -nu root rm`, `env -iC /tmp rm`, `xargs -0n 1 rm`) consumes its value instead of taking it as the inner command. `exec -a NAME cmd` skips NAME, and `builtin` is a wrapper, so `builtin eval "..."` reaches the script
 - **flags:** A command named like an `Object.prototype` member (`toString`, `constructor`, `__proto__`) no longer throws in `resolveFlags` or `unwrapCall`; the wrapper and value-flag tables are read by own key
 - **flags:** A value flag glued to an empty quoted suffix (`git -C"" status`) takes the empty value, so `status` stays in `args`; before it was swallowed as the flag's value
+- **walk:** `walk`, `findCalls` and `findCmdSubstitutions` descend into parameter expansions (`${x:-$(cmd)}`, `${x:0:$(cmd)}`, `${x#$(cmd)}`, `${x/a/$(cmd)}`, `${y[$(cmd)]}`), arithmetic expansions (`$(( $(cmd) ))`, `$[ ... ]`), assignment subscripts (`a[$(cmd)]=1`) and C-style `for` headers. Before, these were leaf nodes, so a command substitution inside them was never reached
 
 ## [0.8.1-beta.0] - 2026-10-12
 

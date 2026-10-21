@@ -97,6 +97,7 @@ function walkChildren(node: ShellNode, visitor: Visitor): void {
       for (const stmt of node.stmts) walk(stmt, visitor);
       break;
     case "Assign":
+      if (node.index) walk(node.index, visitor);
       if (node.value) walk(node.value, visitor);
       if (node.array) walk(node.array, visitor);
       break;
@@ -129,15 +130,33 @@ function walkChildren(node: ShellNode, visitor: Visitor): void {
       walk(node.word, visitor);
       if (node.hdoc) walk(node.hdoc, visitor);
       break;
+    // Expansions hold arithmetic and words, and bash runs any `$(...)` in them.
+    case "ParamExp":
+      if (node.index) walk(node.index, visitor);
+      if (node.slice) {
+        walk(node.slice.offset, visitor);
+        if (node.slice.length) walk(node.slice.length, visitor);
+      }
+      if (node.repl) {
+        walk(node.repl.orig, visitor);
+        if (node.repl.with) walk(node.repl.with, visitor);
+      }
+      if (node.exp?.word) walk(node.exp.word, visitor);
+      break;
+    case "ArithmExp":
+      walk(node.x, visitor);
+      break;
+    case "CStyleLoop":
+      if (node.init) walk(node.init, visitor);
+      if (node.cond) walk(node.cond, visitor);
+      if (node.post) walk(node.post, visitor);
+      break;
     // Leaf nodes: no children to walk
     case "Lit":
     case "SglQuoted":
     case "Comment":
     case "ExtGlob":
     case "BraceExp":
-    case "ArithmExp":
-    case "ParamExp":
-    case "CStyleLoop":
       break;
   }
 }
