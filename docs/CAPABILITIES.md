@@ -182,8 +182,23 @@ commands, so `torsocks on` reads as a wrapped command named `on`; `strace` and `
 value options the registry lists in the space form (the `=` form always works); `nsenter -S`/`-G` take a value glued
 only (`-S0`, `--setuid=0`), as getopt does for an optional argument.
 
-A script fed on stdin is not seen either. `echo "rm -rf /" | sh` and `bash <<< "rm -rf /"` give a `plain` `sh` or `bash`
-with no args; the script is only an argument of the upstream command (`echo`), unmarked.
+A script fed on stdin is not an unwrap result: `echo "rm -rf /" | sh` and `bash <<< "rm -rf /"` give a `plain` `sh`
+or `bash` with no args, because the script is not an argument of the shell. It sits on the pipe or on the shell's
+redirect, so `findStdinScripts(ast)` reads it from there and returns one `StdinScript` per shell that reads stdin:
+`{ source, shellCall, shell, script, producer?, innerAst? }`.
+
+- `source` is `"pipe"`, `"herestring"` (`<<<`), `"heredoc"` (`<<`, `<<-`) or `"redirect"` (`bash < f`, always DYNAMIC).
+- `script` is the text when the source holds it literally: `echo` / `printf` (no `%`) / `cat <<'EOF'` into a pipe, a
+  here-string, a here-document with a quoted delimiter or no expansion (`<<-` has its tabs stripped). Everything else
+  is `DYNAMIC`: `cat f | bash`, `curl u | bash`, `echo $X | sh`, `bash < f`, a here-document with `$X`. For a pipe,
+  `producer` is the writing call, so a consumer can see the `curl` behind a DYNAMIC script and decide.
+- `findStdinScriptsParsed(ast)` also sets `innerAst` for a literal script that parses; `findCalls(innerAst)` then lists
+  what the shell will run. A syntax error leaves `innerAst` unset.
+- The shell may sit behind wrappers (`sudo -u root bash`, `env sh`, `/bin/sh`); `shellCall` is the call as written.
+  It reads stdin when it has no script file and no `-c`, or when `-s` precedes the positionals (`bash -s -- a b`).
+  `bash x.sh` and `bash -c …` are not reported. A redirect on the shell beats the pipe, as in the shell.
+- Not covered: a shell inside a group or subshell that receives the pipe (`echo x | { bash; }`), a stdin script
+  of a shell the registry does not list (`fish`), and `xargs sh`.
 
 ---
 

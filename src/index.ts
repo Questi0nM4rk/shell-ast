@@ -42,7 +42,9 @@ export {
 
 import type { UnwrapOptions, UnwrappedCall } from "./semantic.js";
 import { unwrapCallParsed as _unwrapCallParsedInternal } from "./semantic.js";
-import type { CallExprNode } from "./types.js";
+import type { StdinScript } from "./stdin-scripts.js";
+import { findStdinScriptsParsed as _findStdinScriptsParsedInternal } from "./stdin-scripts.js";
+import type { CallExprNode, ShellNode } from "./types.js";
 
 export type {
   CustomWrapperResolution,
@@ -52,6 +54,7 @@ export type {
   UnwrappedCall,
 } from "./semantic.js";
 export { unwrapCall } from "./semantic.js";
+export { findStdinScripts, type StdinScript } from "./stdin-scripts.js";
 export {
   type FindExecClause,
   type FindExecPrimary,
@@ -243,4 +246,12 @@ export function unwrapCallParsed(
   opts?: UnwrapOptions
 ): Promise<UnwrappedCall | null> {
   return _unwrapCallParsedInternal(call, parse, opts);
+}
+
+/** `findStdinScripts` with `innerAst` parsed for every literal script. */
+export function findStdinScriptsParsed(
+  ast: ShellNode,
+  opts?: UnwrapOptions
+): Promise<StdinScript[]> {
+  return _findStdinScriptsParsedInternal(ast, parse, opts);
 }
