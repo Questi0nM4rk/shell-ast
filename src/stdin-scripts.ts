@@ -17,6 +17,7 @@ import {
 import type {
   BinaryCmd,
   CallExprNode,
+  IfClause,
   Redirect,
   ShellFile,
   ShellNode,
@@ -49,6 +50,8 @@ export interface StdinScript {
 }
 
 const SH_SCHEMA = lookupWrapper("sh");
+// `source /dev/stdin` runs what arrives on stdin.
+const STDIN_FILES = new Set(["/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"]);
 // Options of a shell that take a value, so the value is not mistaken for a script file.
 const SHELL_VALUE_OPTS = new Set(["-o", "+o", "-O", "+O", "--rcfile", "--init-file"]);
 
@@ -58,7 +61,13 @@ function stdinShell(call: CallExprNode, opts?: UnwrapOptions): string | undefine
   for (const u of unwrapDeep(call, opts)) {
     if (u.kind !== "plain" && u.kind !== "wrapped") return undefined;
     const name = basenameForLookup(u.kind === "plain" ? u.cmd : u.wrapper);
-    if (SH_SCHEMA === undefined || lookupWrapper(name) !== SH_SCHEMA) continue;
+    const schema = lookupWrapper(name);
+    if (schema?.scriptFile) {
+      const file = u.raw.args[1];
+      const lit = file ? wordToLit(file) : null;
+      return lit !== null && STDIN_FILES.has(lit) ? name : undefined;
+    }
+    if (SH_SCHEMA === undefined || schema !== SH_SCHEMA) continue;
     return readsStdin(u.raw) ? name : undefined;
   }
   return undefined;
@@ -102,6 +111,61 @@ function stdinRedirect(stmt: Stmt): Redirect | undefined {
     if (onStdin && ["<", "<>", "<&", "<<", "<<-", "<<<"].includes(r.op)) found = r;
   }
   return found;
+}
+
+/** What reaches a command's stdin: the script when known, and the pipe's writer. */
+interface Feed {
+  source: StdinScript["source"];
+  script: string | typeof DYNAMIC;
+  producer?: CallExprNode;
+}
+
+function feedOf(r: Redirect): Feed {
+  const source =
+    r.op === "<<<" ? "herestring" : r.op[1] === "<" ? "heredoc" : "redirect";
+  return { source, script: redirectText(r) };
+}
+
+/** Hand `feed` to the statements a compound command passes its stdin to. The
+ *  text stays literal only when one statement takes it as is (`{ bash; }`); in
+ *  anything else an earlier command may have read part of it, so it is DYNAMIC. */
+function inherit(
+  cmd: NonNullable<Stmt["cmd"]>,
+  feed: Feed,
+  into: Map<Stmt, Feed>
+): void {
+  const give = (stmts: readonly Stmt[], keep: boolean) => {
+    const f: Feed = keep ? feed : { ...feed, script: DYNAMIC };
+    for (const s of stmts) into.set(s, f);
+  };
+  switch (cmd.type) {
+    case "Block":
+    case "Subshell":
+      give(cmd.stmts, cmd.stmts.length === 1);
+      break;
+    case "IfClause":
+      for (let c: IfClause | null = cmd; c; c = c.else) {
+        give(c.cond, false);
+        give(c.then, false);
+      }
+      break;
+    case "WhileClause":
+      give(cmd.cond, false);
+      give(cmd.do, false);
+      break;
+    case "ForClause":
+      give(cmd.do, false);
+      break;
+    case "CaseClause":
+      for (const item of cmd.items) give(item.stmts, false);
+      break;
+    case "TimeClause":
+      if (cmd.stmt) give([cmd.stmt], true);
+      break;
+    case "CoprocClause":
+      give([cmd.stmt], true);
+      break;
+  }
 }
 
 /** The text a here-string or here-document feeds, or DYNAMIC. */
@@ -183,22 +247,31 @@ export function findStdinScripts(ast: ShellNode, opts?: UnwrapOptions): StdinScr
     if (shell === undefined) return;
     out.push({ source, shellCall: call, shell, script, ...(producer && { producer }) });
   };
+  // What each statement inherits on stdin from the compound or pipe around it.
+  const fed = new Map<Stmt, Feed>();
   walk(ast, {
     Stmt(stmt) {
-      const call = stmt.cmd?.type === "CallExpr" ? stmt.cmd : undefined;
       const r = stdinRedirect(stmt);
-      if (!call || !r) return;
-      const source =
-        r.op === "<<<" ? "herestring" : r.op[1] === "<" ? "heredoc" : "redirect";
-      add(call, source, redirectText(r));
-    },
-    BinaryCmd(bin) {
-      if (!isPipe(bin)) return;
-      const consumer = firstOf(bin.y);
-      const producer = lastOf(bin.x);
-      if (consumer.cmd?.type !== "CallExpr" || stdinRedirect(consumer)) return;
-      const pcall = producer.cmd?.type === "CallExpr" ? producer.cmd : undefined;
-      add(consumer.cmd, "pipe", pcall ? producedText(pcall, producer) : DYNAMIC, pcall);
+      const feed = r ? feedOf(r) : fed.get(stmt);
+      const cmd = stmt.cmd;
+      if (!cmd) return;
+      if (isPipe(cmd)) {
+        if (feed) fed.set(cmd.x, feed);
+        const producer = lastOf(cmd.x);
+        const pcall = producer.cmd?.type === "CallExpr" ? producer.cmd : undefined;
+        fed.set(cmd.y, {
+          source: "pipe",
+          script: pcall ? producedText(pcall, producer) : DYNAMIC,
+          ...(pcall && { producer: pcall }),
+        });
+      } else if (cmd.type === "CoprocClause") {
+        // Whatever the script writes to the coproc's descriptor reaches it.
+        inherit(cmd, { source: "redirect", script: DYNAMIC }, fed);
+      } else if (feed && cmd.type === "CallExpr") {
+        add(cmd, feed.source, feed.script, feed.producer);
+      } else if (feed) {
+        inherit(cmd, feed, fed);
+      }
     },
   });
   return out.sort((a, b) => a.shellCall.pos.offset - b.shellCall.pos.offset);

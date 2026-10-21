@@ -37,7 +37,7 @@ src/
                     (existing `from "./semantic.js"` and the `./semantic`
                     subpath export both keep working)
   wrappers/
-    registry.ts        WrapperSchema + WRAPPERS table (43 wrappers:
+    registry.ts        WrapperSchema + WRAPPERS table (45 wrappers:
                        sudo/doas/pkexec/shells/eval/exec + env/timeout/
                        nice/nohup command-introducers since 0.8.0, command since 0.8.1-beta.0)
     find-exec.ts       findExecCalls — -exec/-execdir/-ok/-okdir clauses of a find call (since 0.9.0-beta.0)

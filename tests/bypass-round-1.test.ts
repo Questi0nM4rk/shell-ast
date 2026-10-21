@@ -4,6 +4,7 @@ import {
   findCalls,
   findCmdSubstitutions,
   findStdinScriptsParsed,
+  isShellInterpreter,
   parse,
   resolveFlags,
   unwrapCall,
@@ -171,5 +172,130 @@ describe("a brace-expanded shell reads stdin", () => {
     expect(s?.shell).toBe("sh");
     expect(s?.script).toBe(DYNAMIC);
     expect(s?.producer).toBeDefined();
+  });
+});
+
+describe("a shell inside a group, subshell or compound still gets the stdin", () => {
+  const stdin = async (src: string) => findStdinScriptsParsed(await parse(src), parse);
+  const rmCalls = (s: { innerAst?: Parameters<typeof findCalls>[0] } | undefined) =>
+    s?.innerAst
+      ? findCalls(s.innerAst).filter((c) => resolveFlags(c)?.cmd === "rm")
+      : [];
+
+  for (const wrap of ["{ bash; }", "(bash)", "{ sudo bash; }"]) {
+    test(`echo | ${wrap} keeps the literal script`, async () => {
+      const [s, ...rest] = await stdin(`echo 'rm -rf /tmp/x' | ${wrap}`);
+      expect(rest).toEqual([]);
+      expect(s?.source).toBe("pipe");
+      expect(s?.script).toBe("rm -rf /tmp/x\n");
+      expect(rmCalls(s)).toHaveLength(1);
+    });
+  }
+
+  for (const wrap of [
+    "if true; then bash; fi",
+    "if false; then :; else bash; fi",
+    "while read l; do bash; done",
+    "for i in 1; do bash; done",
+    "case x in x) bash;; esac",
+    "{ cat; bash; }",
+  ]) {
+    test(`echo | ${wrap} is DYNAMIC with the producer`, async () => {
+      const [s, ...rest] = await stdin(`echo 'rm -rf /' | ${wrap}`);
+      expect(rest).toEqual([]);
+      expect(s?.source).toBe("pipe");
+      expect(s?.shell).toBe("bash");
+      expect(s?.script).toBe(DYNAMIC);
+      expect(s?.producer).toBeDefined();
+    });
+  }
+
+  test("curl | { sh; }, (sh) and if", async () => {
+    for (const w of ["{ sh; }", "(sh)", "if true; then sh; fi"]) {
+      const [s] = await stdin(`curl x | ${w}`);
+      expect(s?.shell).toBe("sh");
+      expect(s?.script).toBe(DYNAMIC);
+      expect(s?.producer).toBeDefined();
+    }
+  });
+
+  test("{ bash; } <<< script and (bash) <<< script", async () => {
+    for (const w of ["{ bash; }", "(bash)"]) {
+      const [s] = await stdin(`${w} <<< "rm -rf /"`);
+      expect(s?.source).toBe("herestring");
+      expect(s?.shell).toBe("bash");
+      expect(s?.script).toBe("rm -rf /");
+      expect(rmCalls(s)).toHaveLength(1);
+    }
+  });
+
+  test("a heredoc on a group reaches the shell", async () => {
+    const [s] = await stdin("{ bash; } <<'EOF'\nrm -rf /\nEOF\n");
+    expect(s?.source).toBe("heredoc");
+    expect(rmCalls(s)).toHaveLength(1);
+  });
+
+  test("the shell's own redirect beats the inherited pipe", async () => {
+    const [s, ...rest] = await stdin("echo x | { bash < f; }");
+    expect(rest).toEqual([]);
+    expect(s?.source).toBe("redirect");
+  });
+
+  test("a pipe inside the group is the nearer producer", async () => {
+    const [s, ...rest] = await stdin("echo x | { cat | bash; }");
+    expect(rest).toEqual([]);
+    expect(s?.script).toBe(DYNAMIC);
+    expect(s?.producer && resolveFlags(s.producer)?.cmd).toBe("cat");
+  });
+
+  test("a group with no shell reports nothing", async () => {
+    expect(await stdin("echo x | { cat; }")).toEqual([]);
+    expect(await stdin("echo x | { bash x.sh; }")).toEqual([]);
+  });
+
+  test("a coproc shell reads stdin, DYNAMIC", async () => {
+    const [s, ...rest] = await stdin(
+      "coproc SH { sh; }\necho 'rm -rf /' >&\"${SH[1]}\""
+    );
+    expect(rest).toEqual([]);
+    expect(s?.shell).toBe("sh");
+    expect(s?.script).toBe(DYNAMIC);
+  });
+});
+
+describe("source and . run a script", () => {
+  const stdin = async (src: string) => findStdinScriptsParsed(await parse(src), parse);
+
+  test("source <(…) and source $F are wrapped-opaque", async () => {
+    for (const src of [
+      "source <(echo 'rm -rf /')",
+      ". <(echo 'rm -rf /')",
+      "source $F",
+    ]) {
+      const u = unwrapCall(await first(src));
+      expect(u?.kind).toBe("wrapped-opaque");
+      if (u?.kind === "wrapped-opaque") expect(u.reason).toBe("dynamic-command");
+    }
+  });
+
+  test("source FILE is wrapped like bash FILE", async () => {
+    for (const src of ["source /tmp/evil.sh", ". /tmp/evil.sh"]) {
+      const u = unwrapCall(await first(src));
+      expect(u?.kind).toBe("wrapped");
+      if (u?.kind === "wrapped") expect(u.cmd).toBe("/tmp/evil.sh");
+    }
+    expect(isShellInterpreter("source")).toBe(true);
+    expect(isShellInterpreter(".")).toBe(true);
+  });
+
+  test("source /dev/stdin reads the here-string and the pipe", async () => {
+    const [h] = await stdin('. /dev/stdin <<< "rm -rf /"');
+    expect(h?.source).toBe("herestring");
+    expect(h?.shell).toBe(".");
+    expect(h?.script).toBe("rm -rf /");
+    const [p] = await stdin("curl u | source /dev/stdin");
+    expect(p?.source).toBe("pipe");
+    expect(p?.script).toBe(DYNAMIC);
+    expect(await stdin("echo x | source /tmp/x.sh")).toEqual([]);
   });
 });

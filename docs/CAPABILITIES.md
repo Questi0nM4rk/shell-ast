@@ -197,8 +197,13 @@ redirect, so `findStdinScripts(ast)` reads it from there and returns one `StdinS
 - The shell may sit behind wrappers (`sudo -u root bash`, `env sh`, `/bin/sh`); `shellCall` is the call as written.
   It reads stdin when it has no script file and no `-c`, or when `-s` precedes the positionals (`bash -s -- a b`).
   `bash x.sh` and `bash -c …` are not reported. A redirect on the shell beats the pipe, as in the shell.
-- Not covered: a shell inside a group or subshell that receives the pipe (`echo x | { bash; }`), a stdin script
-  of a shell the registry does not list (`fish`), and `xargs sh`.
+- The pipe or redirect also reaches a shell inside a group, subshell or compound: `echo x | { bash; }`, `(bash)`,
+  `{ bash; } <<< x`, `if … then bash; fi`, `while read l; do bash; done`, and a shell in a `coproc`. The text stays
+  literal only when one statement takes it as is (`{ bash; }`, `(bash)`); in an `if`, loop, `case` or a group with
+  several statements an earlier command may have read part of it, so `script` is `DYNAMIC` with the `producer`. A coproc
+  shell is `source: "redirect"`, `DYNAMIC`.
+- `source /dev/stdin` and `. /dev/stdin` count as a shell that reads stdin; `shell` is `source` or `.`.
+- Not covered: a stdin script of a shell the registry does not list (`fish`), and `xargs sh`.
 
 ---
 
@@ -216,18 +221,20 @@ per-call `wrapperResolver`. For `sudo rm`, the inner `rm` is `plain` — the cha
 
 **Lookup is by basename** (since 0.9.0-beta.0): `/usr/bin/sudo rm`, `/bin/bash -c "…"` and `./env rm` unwrap exactly like `sudo rm`, `bash -c "…"` and `env rm`, through `unwrapCall`, `unwrapCallParsed`, `unwrapDeep` and `unwrapDeepParsed`. The path stays as written in `wrapper` / `cmd`; only the registry lookup normalizes it.
 
-All 43 recognized wrappers fall into three categories. `isShellInterpreter(name)` returns true for wrappers that carry
+All 45 recognized wrappers fall into three categories. `isShellInterpreter(name)` returns true for wrappers that carry
 a **script payload** (a `-c`-style flag or positional script args). It returns false for everything else — including
 privilege escalators and command-introducers. Basename-normalized: `isShellInterpreter("/usr/bin/bash") === true`.
 
 | Category | Wrappers | `isShellInterpreter` |
 |---|---|---|
 | Privilege escalators | `sudo`, `doas`, `run0`, `pkexec`, `gosu`, `setpriv` | `false` |
-| Shell interpreters | `bash`, `sh`, `zsh`, `dash`, `ash`, `ksh`, `mksh`, `eval`, `su`, `runuser`, `flock`, `watch`, `sg` | `true` |
+| Shell interpreters | `bash`, `sh`, `zsh`, `dash`, `ash`, `ksh`, `mksh`, `eval`, `su`, `runuser`, `flock`, `watch`, `sg`, `source`, `.` | `true` |
 | Command-introducers | `env`, `timeout`, `nice`, `nohup`, `command`, `exec`, `xargs`, `setsid`, `stdbuf`, `ionice`, `chroot`, `strace`, `ltrace`, `unshare`, `nsenter`, `systemd-run`, `chrt`, `taskset`, `time`, `firejail`, `proxychains`, `proxychains4`, `torsocks` | `false` |
 
 Notes on the table:
 
+- `source` and `.` run FILE in the current shell, so FILE is a script as in `bash FILE`: `source /tmp/x.sh` is `wrapped`
+  with `cmd: "/tmp/x.sh"`, and `source <(…)` / `source $F` is `wrapped-opaque` (`dynamic-command`).
 - `su` and `runuser` are in the shell-interpreter row because both accept `-c "script"`.
 - `eval` is in the shell-interpreter row because its positional args are joined and re-executed as a script.
 - `exec` does not carry a script payload — it replaces the current process with its first positional arg.

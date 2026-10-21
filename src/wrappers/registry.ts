@@ -65,6 +65,10 @@ export interface WrapperSchema {
   /** When true, `leadingPositionals` are skipped only if they are all digits
    *  (`chrt PRIORITY cmd`, where the priority is optional for some policies). */
   leadingNumeric?: boolean;
+  /** The first positional is a script file the wrapper runs in the current
+   *  shell (`source FILE`, `. FILE`). Makes it a shell interpreter for
+   *  `isShellInterpreter`, though no `-c` flag carries the script. */
+  scriptFile?: boolean;
 }
 
 const SHELL_SCHEMA: WrapperSchema = {
@@ -164,6 +168,11 @@ export const WRAPPERS: Readonly<Record<string, WrapperSchema>> = {
   ash: SHELL_SCHEMA,
   ksh: SHELL_SCHEMA,
   mksh: SHELL_SCHEMA,
+  // `source FILE` / `. FILE` run FILE in the current shell, so FILE is a script
+  // exactly as `bash FILE`: it surfaces as the inner command, and `source <(...)`
+  // or `source $F` is wrapped-opaque.
+  source: { flagsWithArg: new Set(["-p"]), longEq: false, scriptFile: true },
+  ".": { flagsWithArg: new Set(), longEq: false, scriptFile: true },
   // Shell-execution primitives whose script comes from positional args.
   //   eval "rm -rf /" — args[1:] joined by spaces, re-parsed at runtime
   //   exec rm -rf /   — args[1:] replace the current process
