@@ -31,7 +31,7 @@ src/
   index.ts          parse() + preloadWasm() + ParseError hierarchy + re-exports
   flags.ts          DYNAMIC sentinel, wordToParts, wordToLit, resolveFlags
                     + GLOBAL_VALUE_FLAGS table (12 tools: git/docker/kubectl/
-                    make/tar/xargs + aws/gcloud/terraform/npm/cargo/gh) +
+                    make/tar/xargs + aws/gcloud/terraform/npm/cargo/gh, plus helm/pnpm/bun/pip/uv/yarn/az/glab/kustomize/ansible-playbook) +
                     ResolveFlagsOptions + ResolvedCall.flagValues
   semantic.ts       back-compat barrel — re-exports from ./wrappers/index.js
                     (existing `from "./semantic.js"` and the `./semantic`
@@ -40,6 +40,7 @@ src/
     registry.ts        WrapperSchema + WRAPPERS table (22 wrappers:
                        sudo/doas/pkexec/shells/eval/exec + env/timeout/
                        nice/nohup command-introducers since 0.8.0, command since 0.8.1-beta.0)
+    find-exec.ts       findExecCalls — -exec/-execdir/-ok/-okdir clauses of a find call (since 0.8.1-beta.1)
     classify.ts        isShellInterpreter(name) predicate (since 0.8.0):
                        registry-derived, basename-normalized
     types.ts           UnwrappedCall discriminated union (plain / wrapped /
@@ -102,7 +103,7 @@ Source-side `bun test` is NOT sufficient — it runs against `src/`, not the bun
 
 ## Testing
 
-- **452 TypeScript tests** via `bun test`. Per-feature files (`tests/extract.test.ts`, `tests/semantic.test.ts`, `tests/query.test.ts`, `tests/flag-values.test.ts`, `tests/resolve-flags-options.test.ts`, `tests/global-flags.test.ts`, `tests/v0.3.0-surface.test.ts`, `tests/types-drift.test.ts`, `tests/parse.test.ts`, `tests/helpers.test.ts`, `tests/security.test.ts`, `tests/wasm.test.ts`, `tests/classify.test.ts`, `tests/wrappers-command-intro.test.ts`, `tests/custom-wrapper-resolver.test.ts`, `tests/backslash-and-command.test.ts`).
+- **524 TypeScript tests** via `bun test`. Per-feature files (`tests/extract.test.ts`, `tests/semantic.test.ts`, `tests/query.test.ts`, `tests/flag-values.test.ts`, `tests/resolve-flags-options.test.ts`, `tests/global-flags.test.ts`, `tests/v0.3.0-surface.test.ts`, `tests/types-drift.test.ts`, `tests/parse.test.ts`, `tests/helpers.test.ts`, `tests/security.test.ts`, `tests/wasm.test.ts`, `tests/classify.test.ts`, `tests/wrappers-command-intro.test.ts`, `tests/custom-wrapper-resolver.test.ts`, `tests/backslash-and-command.test.ts`, `tests/glued-value-flags.test.ts`, `tests/public-surface.test.ts`, `tests/introducers-xargs-env-find.test.ts`, `tests/global-flags-more-tools.test.ts`).
 - **52 Go tests** + **44-case schema completeness lock** via `go test ./processor/...`. The schema lock fails if mvdan/sh adds a node type that our serializer doesn't cover. CI also runs a 30s fuzz of the serializer.
 - **`tests/smoke/`** — `run-compile-smoke.sh` validates the `bun build --compile` deployment path (BUG-001 regression). `run-consumer-install-smoke.sh` packs the tarball, installs it in a scratch dir, runs a script from there (gh #5 regression), then proves a `bun build --compile` consumer embeds the WASM (via the `bun` export condition to `src/`) and still runs after the package is deleted. Both run in CI. **Run them locally if you're touching anything WASM-load-shaped.**
 - **No process execution at the test surface** — CI greps the source tree for `child_process` / `Bun.spawn` / `execSync` / `spawnSync` / `Deno.run` / `Deno.Command` / `worker_threads` / `node:vm` / etc. and fails on any match. We parse shell strings; we don't run them.
