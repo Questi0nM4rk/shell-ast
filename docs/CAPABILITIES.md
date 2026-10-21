@@ -204,15 +204,15 @@ Notes on the table:
 - `env`, `timeout`, `nice`, `nohup` are command-introducers (added v0.8.0), `command` since v0.8.1-beta.0: they prefix another
   command but do not interpret a script.
 
-- `xargs [opts] cmd args` (added v0.8.1-beta.1) is a command-introducer: the inner command is the first word after
+- `xargs [opts] cmd args` (added v0.9.0-beta.0) is a command-introducer: the inner command is the first word after
   xargs's own options (value-taking options are skipped; see the registry for the list). `xargs` with no command runs
   `echo` and stays `plain`. `{}` and other replacement strings stay in the inner `args`.
-- `env -S STR` / `-iS STR` / `-STR` / `--split-string[=]STR` (added v0.8.1-beta.1) is a `wrapped-script` whose `script`
+- `env -S STR` / `-iS STR` / `-STR` / `--split-string[=]STR` (added v0.9.0-beta.0) is a `wrapped-script` whose `script`
   is STR, so `unwrapDeepParsed` reaches the command inside. Arguments after STR are appended to that argv; they are
   returned in `args`, unlike `bash -c` where they become `$0`. `env` stays out of `isShellInterpreter`: a dynamic
   `env -S "$X"` is `wrapped-opaque` with reason `dynamic-script`; check the reason, not only the predicate.
 
-**`find -exec` is not a wrapper — use `findExecCalls`** (added v0.8.1-beta.1). One `find` holds any number of
+**`find -exec` is not a wrapper — use `findExecCalls`** (added v0.9.0-beta.0). One `find` holds any number of
 `-exec`, `-execdir`, `-ok`, `-okdir` clauses, so a single `wrapped` result would hide all but one.
 `findExecCalls(callOrUnwrapped)` returns one `{ primary, terminator, call }` per clause in source order; `call` is a
 synthetic CallExpr of the words up to the `;` / `+` terminator (`+` only counts straight after `{}`; `terminator` is
@@ -232,7 +232,7 @@ A single-letter flag glued to its value resolves like the spaced form: `git -C/t
 the flag plus its value (`["/tmp"]` or `[DYNAMIC]`) and leave the subcommand at `args[0]`. A dynamic `--flag=$X` keeps
 the flag name and a `DYNAMIC` value. A static `--flag=/x` keeps its original token in `flags`, as before.
 
-### Built-in default tools (v0.8.0; helm to ansible-playbook added v0.8.1-beta.1)
+### Built-in default tools (v0.8.0; helm to ansible-playbook added v0.9.0-beta.0)
 
 | Tool | Value-taking flags (built-in) |
 |---|---|

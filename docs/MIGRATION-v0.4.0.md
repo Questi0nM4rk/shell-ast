@@ -111,7 +111,7 @@ If your test fixtures asserted the old shape, update them.
 
 These shape exactly what `resolveFlags` does and does not handle. Each one is a deliberate scope decision; the v0.5.0 plan is at the bottom.
 
-1. **`-Cvalue` (concatenated short form) is not consumed.** (Fixed in v0.8.1-beta.1; see BUGS.md.) `git -C/tmp worktree add` parses with `-C/tmp` as a single literal flag token — only the space-separated form (`-C /tmp`) triggers value consumption.
+1. **`-Cvalue` (concatenated short form) is not consumed.** (Fixed in v0.9.0-beta.0; see BUGS.md.) `git -C/tmp worktree add` parses with `-C/tmp` as a single literal flag token — only the space-separated form (`-C /tmp`) triggers value consumption.
 2. **Tool name match is exact.** `git` looks up the table; `/usr/bin/git` does not. Normalize tool paths in your consumer if you rely on this.
 3. **`xargs cmd args…` boundary not detected.** `resolveFlags` consumes `-I {} -n 1` correctly, but does not know that the rest of the line is xargs's command-to-run. `xargs -I {} -n 1 rm -rf` produces `flags: ["-I", "-n", "-r", "-f"], args: ["rm"]` — `-rf` is incorrectly treated as flags-of-xargs. Consumers wanting the inner-cmd as a unit should locate the first non-flag arg after the global flags and slice from there.
 4. **Dynamic values are silently consumed**, not exposed in a separate `flagValues` map. `git -C "$DIR" worktree add` produces `flags: ["-C"], args: ["worktree", "add"]` with no surfaced `$DIR`. If you need the value of a flag (literal or DYNAMIC), this is deferred to v0.5.0.

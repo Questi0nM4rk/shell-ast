@@ -484,7 +484,7 @@ export const GLOBAL_VALUE_FLAGS: Readonly<Record<string, ReadonlySet<string>>> =
     "--globalconfig",
   ]),
   terraform: new Set(["-chdir"]),
-  // Added v0.8.1-beta.1; every flag read from the tool's own docs (sources in
+  // Added v0.9.0-beta.0; every flag read from the tool's own docs (sources in
   // tests/global-flags-more-tools.test.ts).
   helm: new Set([
     "-n",
