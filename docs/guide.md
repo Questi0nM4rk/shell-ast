@@ -215,7 +215,7 @@ const chain = unwrapDeep(findCalls(ast)[0]!, { wrapperResolver });
 
 ## Development and release
 
-Prerequisites: Go 1.25 or newer, Bun 1.3 or newer. TypeScript is a devDependency.
+Prerequisites: Go 1.26 or newer, Bun 1.3 or newer. TypeScript is a devDependency.
 
 ```bash
 git clone https://github.com/Questi0nM4rk/shell-ast

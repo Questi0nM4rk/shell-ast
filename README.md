@@ -57,7 +57,7 @@ bun ex.ts
 # blocked: privilege-escalated rm with flags -r -f
 ```
 
-To work on the library you also need Go 1.25+. Tests fail until the WASM is built, so build first:
+To work on the library you also need Go 1.26+. Tests fail until the WASM is built, so build first:
 
 ```bash
 bun install && bun run build && bun test

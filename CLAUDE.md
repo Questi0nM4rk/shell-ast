@@ -19,7 +19,7 @@ go test ./processor/...           # 52 Go tests + 44-case schema lock
 bun run typecheck                 # tsc --noEmit
 bun run lint                      # biome check src/ tests/
 bun run build                     # build WASM + bundle TS
-bun run build:wasm                # WASM only (needs Go ≥ 1.25)
+bun run build:wasm                # WASM only (needs Go ≥ 1.26)
 bun run build:ts                  # TS bundle only
 bun run prepublishOnly            # lint + typecheck + go tests + bun tests + build
 ```
@@ -75,7 +75,7 @@ tests/
 
 ## Conventions & Constraints
 
-- **Bun ≥ 1.3, Go ≥ 1.25, TypeScript ^6.0** (devDep).
+- **Bun ≥ 1.3, Go ≥ 1.26, TypeScript ^6.0** (devDep).
 - `strict: true`, `exactOptionalPropertyTypes`, `noUncheckedIndexedAccess` — no exceptions.
 - No `any` — use `unknown` or proper types.
 - Source-side `!` non-null assertions are forbidden (biome `noNonNullAssertion`); use explicit narrowing or `charAt`-style typed-safe alternatives. The `tests/**` override allows `!` in fixtures (a null deref IS the test failure).
