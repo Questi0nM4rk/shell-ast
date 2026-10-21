@@ -73,7 +73,7 @@ Verified shapes (test fixtures in `tests/global-flags.test.ts`):
 
 ### Known limitations of the v0.4.0 fix
 
-1. **`-Cvalue` (concatenated short form) is not consumed** — only the space-separated `-C value` form. `git -C/tmp` still parses with `-C/tmp` as a single literal flag token.
+1. ~~**`-Cvalue` (concatenated short form) is not consumed**~~ — **FIXED in v0.8.1-beta.1.** `git -C/tmp`, `git -C$DIR` and `git -C"$X"` resolve to `-C` with `flagValues["-C"]` `["/tmp"]` / `[DYNAMIC]`; a dynamic `--git-dir=$G` likewise keeps its flag. Before, `-C$DIR` became a DYNAMIC positional and the subcommand slid to `args[1]` (a silent bypass of subcommand rules).
 2. **Tool name match is exact** — `git` looks up the table; `/usr/bin/git` does not. Consumers using full paths should normalize first.
 3. **`xargs cmd args…` boundary not detected** — `resolveFlags` consumes `-I {} -n 1` correctly, but does not
    know that the rest of the line is xargs's command-to-run, so `-rf` gets expanded as combined short flags.

@@ -220,6 +220,10 @@ Value-taking flags — flags that consume the next positional token as their val
 alignment to be correct. Without the table, `git -C /tmp status` would produce `args: ["/tmp", "status"]` instead of
 `args: ["status"]` with `-C`'s value captured in `flagValues`.
 
+A single-letter flag glued to its value resolves like the spaced form: `git -C/tmp`, `git -C$DIR` and `make -j4` give
+the flag plus its value (`["/tmp"]` or `[DYNAMIC]`) and leave the subcommand at `args[0]`. A dynamic `--flag=$X` keeps
+the flag name and a `DYNAMIC` value. A static `--flag=/x` keeps its original token in `flags`, as before.
+
 ### Built-in default tools (v0.8.0)
 
 | Tool | Value-taking flags (built-in) |

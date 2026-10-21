@@ -377,9 +377,10 @@ function isCombinedShortFlag(s: string): boolean {
  *  "every -X is boolean" behavior. The `--longflag=value` form needs
  *  no special handling — the `=` keeps positional alignment intact.
  *
+ *  A single-letter flag glued to its value (`-C/tmp`, `-C$DIR`) resolves
+ *  like the spaced form; so does a dynamic `--flag=$X`.
+ *
  *  Limitations (documented in BUG-000):
- *    - `-Cvalue` (concatenated short form, e.g. `git -C/tmp`) is NOT
- *      consumed; only the space-separated `-C value` form is.
  *    - The match is on the literal first arg; full paths like
  *      `/usr/bin/git` will not look up the `git` row. */
 const GLOBAL_VALUE_FLAGS: Readonly<Record<string, ReadonlySet<string>>> = {
@@ -510,6 +511,38 @@ function mergedValueFlags(
   return new Set([...builtin, ...extra]);
 }
 
+/** Split a value flag glued to its value: `-C/tmp`, `-C$DIR`, `-C"$X"`
+ *  (short, single letter) and `--git-dir=$G` / `-chdir=$D` (`=` form whose
+ *  value is dynamic). Returns null when the word is not one of those for this
+ *  tool. The exact spaced flag and the fully static `=` form are handled by
+ *  the caller, so a static `--git-dir=/x` keeps its original token in flags. */
+function splitGluedValueFlag(
+  word: Word,
+  valueFlags: ReadonlySet<string>
+): { name: string; value: ResolvedArg } | null {
+  if (valueFlags.size === 0) return null;
+  const frags = wordToParts(word);
+  let prefix = "";
+  let k = 0;
+  for (; k < frags.length; k++) {
+    const f = frags[k];
+    if (f?.kind !== "literal") break;
+    prefix += f.value;
+  }
+  const dynamicTail = k < frags.length;
+  if (!prefix.startsWith("-") || prefix === "-") return null;
+  const eq = prefix.indexOf("=");
+  if (eq > 0 && dynamicTail) {
+    const name = prefix.slice(0, eq);
+    if (valueFlags.has(name)) return { name, value: DYNAMIC };
+  }
+  if (prefix.startsWith("--")) return null;
+  const name = prefix.slice(0, 2);
+  if (!valueFlags.has(name)) return null;
+  if (!dynamicTail && prefix.length === 2) return null; // exact flag: space form
+  return { name, value: dynamicTail ? DYNAMIC : prefix.slice(2) };
+}
+
 export function resolveFlags(
   call: CallExprNode,
   opts?: ResolveFlagsOptions
@@ -549,6 +582,17 @@ export function resolveFlags(
       continue;
     }
     const lit = wordToLit(word);
+    // Glued value flag (`-C/tmp`, `-C$DIR`, `--git-dir=$G`): same result as
+    // the spaced form, so the subcommand keeps its position in args.
+    if (!endOfFlags && lit !== "--" && !(lit !== null && valueFlags.has(lit))) {
+      const glued = splitGluedValueFlag(word, valueFlags);
+      if (glued && !lit?.startsWith("--")) {
+        flags.push(glued.name);
+        pushFlagValue(glued.name, glued.value);
+        i++;
+        continue;
+      }
+    }
     if (lit === null) {
       args.push(DYNAMIC);
       i++;
