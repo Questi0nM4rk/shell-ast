@@ -253,12 +253,16 @@ export function unwrapCall(
     end: lastInner.end,
   };
   const innerResolved = resolveFlags(syntheticCall, opts);
-  if (!innerResolved) {
+  // `bash /dev/fd/3 3<<< '…'`: the script is whatever the shell holds on fd 3.
+  const fdScript =
+    innerResolved !== null &&
+    /^\/(?:dev|proc\/self)\/fd\/[1-9]\d*$/.test(innerResolved.cmd);
+  if (!innerResolved || fdScript) {
     // Inner is dynamic (`sudo $cmd`). Wrapper detection preserved.
     return {
       kind: "wrapped-opaque",
       wrapper: resolved.cmd,
-      reason: "dynamic-command",
+      reason: fdScript ? "dynamic-script" : "dynamic-command",
       flags: resolved.flags,
       args: resolved.args,
       raw: call,

@@ -61,6 +61,19 @@ const STDIN_RUNNERS: Readonly<Record<string, string>> = {
   batch: "flrdcV",
 };
 
+// `make -f -` runs the recipes of a makefile read from stdin.
+const MAKES = new Set(["make"]);
+
+function makeReadsStdin(call: CallExprNode): boolean {
+  const r = resolveFlags(call);
+  const files = [
+    ...(r?.flagValues["-f"] ?? []),
+    ...(r?.flagValues["--file"] ?? []),
+    ...(r?.flagValues["--makefile"] ?? []),
+  ];
+  return files.some((f) => f === "-" || (f !== DYNAMIC && STDIN_FILES.has(f)));
+}
+
 /** True when a flag word of `schema` (`sudo -s`, `-i`, `--shell`, in a cluster
  *  or not) is among the arguments of `call`. */
 function hasShellFlag(call: CallExprNode, schema: WrapperSchema): boolean {
@@ -92,6 +105,9 @@ function stdinShell(call: CallExprNode, opts?: UnwrapOptions): string | undefine
   for (const u of unwrapDeep(call, opts)) {
     if (u.kind !== "plain" && u.kind !== "wrapped") return undefined;
     const name = basenameForLookup(u.kind === "plain" ? u.cmd : u.wrapper);
+    if (u.kind === "plain" && MAKES.has(name)) {
+      return makeReadsStdin(u.raw) ? name : undefined;
+    }
     const schema = lookupWrapper(name);
     if (schema?.scriptFile) {
       const file = u.raw.args[1];
@@ -300,7 +316,15 @@ export function findStdinScripts(ast: ShellNode, opts?: UnwrapOptions): StdinScr
     ]);
     if (seen.has(key)) return;
     seen.add(key);
-    out.push({ source, shellCall: call, shell, script, ...(producer && { producer }) });
+    // A makefile is not shell: its text is never the script `make` runs.
+    const text = MAKES.has(shell) ? DYNAMIC : script;
+    out.push({
+      source,
+      shellCall: call,
+      shell,
+      script: text,
+      ...(producer && { producer }),
+    });
   };
   // Functions by name: a pipe or redirect into `f` reaches the body's stdin.
   const funcs = new Map<string, Stmt>();
