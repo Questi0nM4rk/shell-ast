@@ -9,7 +9,7 @@
 
 import { basenameForLookup } from "../flags.js";
 import type { CallExprNode, ShellFile } from "../types.js";
-import { WRAPPERS } from "./registry.js";
+import { lookupWrapper } from "./registry.js";
 import type { UnwrappedCall } from "./types.js";
 import { type UnwrapOptions, unwrapCall } from "./unwrap.js";
 
@@ -45,7 +45,7 @@ export async function unwrapDeepParsed(
       // A built-in inner wrapper keeps its own plain layer (`sudo bash
       // --version`), as before custom resolvers. Any other inner call is
       // probed only for a custom match; its plain result is redundant.
-      suppressPlain = WRAPPERS[basenameForLookup(u.cmd)] === undefined;
+      suppressPlain = lookupWrapper(basenameForLookup(u.cmd)) === undefined;
       continue;
     }
 

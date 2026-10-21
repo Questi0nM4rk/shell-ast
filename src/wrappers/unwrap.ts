@@ -13,7 +13,7 @@ import {
   wordToLit,
 } from "../flags.js";
 import type { CallExprNode, Word } from "../types.js";
-import { WRAPPERS, type WrapperSchema } from "./registry.js";
+import { lookupWrapper, type WrapperSchema } from "./registry.js";
 import type { UnwrappedCall } from "./types.js";
 
 /** Readonly wrapper input exposed to a per-call custom resolver. `args`
@@ -63,7 +63,7 @@ export function unwrapCall(
   const resolved = resolveFlags(call, opts);
   if (!resolved) return null;
 
-  const schema = WRAPPERS[basenameForLookup(resolved.cmd)];
+  const schema = lookupWrapper(basenameForLookup(resolved.cmd));
   if (!schema) {
     const resolution = opts?.wrapperResolver?.({
       cmd: resolved.cmd,

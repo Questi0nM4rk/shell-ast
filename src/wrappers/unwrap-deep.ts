@@ -11,7 +11,7 @@
 
 import { basenameForLookup } from "../flags.js";
 import type { CallExprNode } from "../types.js";
-import { WRAPPERS } from "./registry.js";
+import { lookupWrapper } from "./registry.js";
 import type { UnwrappedCall } from "./types.js";
 import { type UnwrapOptions, unwrapCall } from "./unwrap.js";
 
@@ -45,7 +45,7 @@ export function unwrapDeep(call: CallExprNode, opts?: UnwrapOptions): UnwrappedC
     // result is redundant with the parent's `cmd`, so it is suppressed.
     if (u.kind === "wrapped") {
       current = u.innerRaw;
-      suppressPlain = WRAPPERS[basenameForLookup(u.cmd)] === undefined;
+      suppressPlain = lookupWrapper(basenameForLookup(u.cmd)) === undefined;
     } else {
       current = undefined;
     }

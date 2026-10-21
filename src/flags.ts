@@ -558,8 +558,13 @@ function mergedValueFlags(
   toolBasename: string,
   opts?: ResolveFlagsOptions
 ): ReadonlySet<string> {
-  const builtin = GLOBAL_VALUE_FLAGS[toolBasename];
-  const extra = opts?.globalFlags?.[toolBasename];
+  const builtin = Object.hasOwn(GLOBAL_VALUE_FLAGS, toolBasename)
+    ? GLOBAL_VALUE_FLAGS[toolBasename]
+    : undefined;
+  const extra =
+    opts?.globalFlags && Object.hasOwn(opts.globalFlags, toolBasename)
+      ? opts.globalFlags[toolBasename]
+      : undefined;
   if (!builtin && !extra) return EMPTY_VALUE_FLAGS;
   if (!extra) return builtin ?? EMPTY_VALUE_FLAGS;
   if (!builtin) return new Set(extra);

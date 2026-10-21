@@ -221,3 +221,9 @@ export const WRAPPERS: Readonly<Record<string, WrapperSchema>> = {
     lookupFlagChars: "vV",
   },
 };
+
+/** The schema for a command name, or undefined. Own keys only, so a command
+ *  named `toString` or `constructor` is not an inherited Object member. */
+export function lookupWrapper(name: string): WrapperSchema | undefined {
+  return Object.hasOwn(WRAPPERS, name) ? WRAPPERS[name] : undefined;
+}

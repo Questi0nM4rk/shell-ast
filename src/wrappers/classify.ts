@@ -2,7 +2,7 @@
 // Keeps the registry itself INTERNAL (per the v1.0 stability tiers) while
 // giving consumers a stable boolean lens.
 
-import { WRAPPERS } from "./registry.js";
+import { lookupWrapper } from "./registry.js";
 
 /** Strip a path prefix to its basename for registry lookup.
  *  `/usr/bin/bash` → `bash`, `./bash` → `bash`, `bash` → `bash`. */
@@ -31,7 +31,7 @@ function basename(name: string): string {
  *  (shell interpreter → can't inspect the script) vs left alone
  *  (non-shell wrapper). See issue #12. */
 export function isShellInterpreter(name: string): boolean {
-  const schema = WRAPPERS[basename(name)];
+  const schema = lookupWrapper(basename(name));
   if (!schema) return false;
   return schema.commandFlag !== undefined || schema.commandFromArgs !== undefined;
 }
