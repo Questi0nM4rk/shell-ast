@@ -74,9 +74,9 @@ Verified shapes (test fixtures in `tests/global-flags.test.ts`):
 ### Known limitations of the v0.4.0 fix
 
 1. ~~**`-Cvalue` (concatenated short form) is not consumed**~~ — **FIXED in v0.9.0-beta.0.** `git -C/tmp`, `git -C$DIR` and `git -C"$X"` resolve to `-C` with `flagValues["-C"]` `["/tmp"]` / `[DYNAMIC]`; a dynamic `--git-dir=$G` likewise keeps its flag. Before, `-C$DIR` became a DYNAMIC positional and the subcommand slid to `args[1]` (a silent bypass of subcommand rules).
-2. **Tool name match is exact** — `git` looks up the table; `/usr/bin/git` does not. Consumers using full paths should normalize first.
+2. ~~**Tool name match is exact**~~ — **FIXED in v0.9.0-beta.0.** `GLOBAL_VALUE_FLAGS` is looked up by basename (`basenameForLookup` in `src/flags.ts`), so `/usr/bin/git -C /tmp status` matches the `git` row.
 3. ~~**`xargs cmd args…` boundary not detected**~~ — **FIXED in v0.9.0-beta.0.** `xargs` is a wrapper: `unwrapCall` / `unwrapDeep` return the inner call (`xargs -0 -I{} rm {}` gives `rm`). `find -exec` clauses come from `findExecCalls`.
-4. **Dynamic values are silently consumed**, not exposed in a separate `flagValues` map. `git -C "$DIR" worktree add` produces `flags: ["-C"], args: ["worktree", "add"]`. Tracking flag-value pairs (literal or DYNAMIC) is deferred to v0.5.0.
+4. ~~**Dynamic values are silently consumed**, not exposed in a separate `flagValues` map. `git -C "$DIR" worktree add` produces `flags: ["-C"], args: ["worktree", "add"]`. Tracking flag-value pairs (literal or DYNAMIC) is deferred to v0.5.0.~~ — **FIXED in v0.5.0.** `ResolvedCall.flagValues` holds each value-flag's values, with `DYNAMIC` for a dynamic one: `git -C "$DIR" worktree add` gives `flagValues["-C"]` `[DYNAMIC]` and `args: ["worktree", "add"]`. See `docs/CAPABILITIES.md` section 7.
 5. ~~**Wrapper lookup was by the full literal**~~ — **FIXED in v0.9.0-beta.0.** `/usr/bin/sudo rm -rf /`, `/bin/bash -c "rm -rf /"`, `/usr/bin/xargs rm` and `./env rm` came back `plain` while `sudo /usr/bin/env rm` unwrapped, a silent bypass of every rule that reads the unwrapped command. `WRAPPERS` is now looked up by basename, the same normalization as `isShellInterpreter` and `GLOBAL_VALUE_FLAGS`.
 
 ### Original design space (preserved for context)

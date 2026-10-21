@@ -170,6 +170,17 @@ truncated (the partial chain is returned). Realistic inputs are never truncated;
 inputs like `sudo sudo sudo … cmd` with N large. Consumers that have their own policy (e.g. hook-kit caps chains at 5)
 should check `chain.length` on the returned array.
 
+### Gaps the unwrap does not see
+
+A command the registry does not list returns `plain`: the inner command sits in `args`, with no marker that a command ran
+inside it. These are not in `WRAPPERS` yet: `setsid`, `stdbuf`, `ionice`, `flock`, `chroot`, `watch`, `strace`,
+`unshare`, `systemd-run`, `sg`, `busybox <applet>`, and `fish -c`. For example, `setsid rm -rf /` gives `plain` with
+`cmd: "setsid"`, and `fish -c "rm -rf /"` gives `plain` with `args: ["rm -rf /"]`. Add one per call with
+`UnwrapOptions.wrapperResolver` (section 7) until it is in the registry.
+
+A script fed on stdin is not seen either. `echo "rm -rf /" | sh` and `bash <<< "rm -rf /"` give a `plain` `sh` or `bash`
+with no args; the script is only an argument of the upstream command (`echo`), unmarked.
+
 ---
 
 ## 5. Where wrapper unwrap also stops (structural, not opaque)
@@ -261,29 +272,29 @@ the flag name and a `DYNAMIC` value. A static `--flag=/x` keeps its original tok
 
 ### The escape hatch — `ResolveFlagsOptions.globalFlags`
 
-For tools not in the built-in table (e.g. `helm`, `az`, `pnpm`, `pip`), inject per-call value-flags via
-`opts.globalFlags`. No module state; takes effect only for that call.
+For tools not in the built-in table (e.g. plain `ansible`; only `ansible-playbook` is in the table), inject per-call
+value-flags via `opts.globalFlags`. No module state; takes effect only for that call.
 
 ```ts
 import { parse, findCalls, resolveFlags } from "@questi0nm4rk/shell-ast";
 
-const ast = await parse("helm upgrade --namespace staging myapp ./chart");
+const ast = await parse("ansible all -i hosts.ini -m ping");
 const call = findCalls(ast)[0]!;
-const r = resolveFlags(call, { globalFlags: { helm: ["--namespace"] } });
-// r.cmd          === "helm"
-// r.args         === ["upgrade", "myapp", "./chart"]
-// r.flagValues   === { "--namespace": ["staging"] }
+const r = resolveFlags(call, { globalFlags: { ansible: ["-i"] } });
+// r.cmd          === "ansible"
+// r.args         === ["all", "ping"]
+// r.flagValues   === { "-i": ["hosts.ini"] }
 ```
 
 The `opts` object threads through `unwrapCall` and `unwrapDeep` — passing it at the top-level call is sufficient
 for wrapper chains.
 
 ```ts
-// Also works for sudo helm:
-const u = unwrapCall(sudoHelmCall, { globalFlags: { helm: ["--namespace"] } });
+// Also works for sudo ansible:
+const u = unwrapCall(sudoAnsibleCall, { globalFlags: { ansible: ["-i"] } });
 // u.kind         === "wrapped"
 // u.wrapper      === "sudo"
-// u.flagValues   === { "--namespace": ["staging"] }   ← inner helm's value-flag
+// u.flagValues   === { "-i": ["hosts.ini"] }   ← inner ansible's value-flag
 ```
 
 ### The wrapper escape hatch — `UnwrapOptions.wrapperResolver`

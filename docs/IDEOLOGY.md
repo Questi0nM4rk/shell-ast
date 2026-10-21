@@ -36,7 +36,7 @@ Each layer owns **one** responsibility. The boundaries are hard. Bleeding respon
 
 ### shell-ast
 
-**Owns:** parse `bash` / `posix` / `mksh` into a typed AST. Recognize and unwrap shell wrappers (`sudo` / `doas` / `pkexec` / shells / `eval` / `exec`). Classify operator effects (`exec`, `pipe`, `fs-write`, `fs-read`, `subshell`, …). Split flags vs positionals. Provide zero-config query helpers (`tokenAfter`, `hasFlag`, `tokensAfter`, …). Maintain the small `GLOBAL_VALUE_FLAGS` table (6 tools) for tools where value-flag handling is required to keep positionals lined up.
+**Owns:** parse `bash` / `posix` / `mksh` into a typed AST. Recognize and unwrap shell wrappers (`sudo` / `doas` / `pkexec` / shells / `eval` / `exec`). Classify operator effects (`exec`, `pipe`, `fs-write`, `fs-read`, `subshell`, …). Split flags vs positionals. Provide zero-config query helpers (`tokenAfter`, `hasFlag`, `tokensAfter`, …). Maintain the small `GLOBAL_VALUE_FLAGS` table (22 tools) for tools where value-flag handling is required to keep positionals lined up.
 
 **Doesn't own:** what `gcc -o` semantically means. Whether `git push --force` is dangerous. Which paths are "system" vs "workspace." Per-tool argument vocabularies. Role tags on tokens. Schema registries. Plugin runtimes. Policy decisions.
 
