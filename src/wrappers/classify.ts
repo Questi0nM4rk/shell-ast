@@ -17,8 +17,8 @@ function basename(name: string): string {
  *  (`sudo`, `env`, `exec`, …).
  *
  *  Derived from `WRAPPERS`: a row is a script interpreter iff it sets
- *  `commandFlag` (a `-c`-style script flag) or `commandFromArgs`
- *  (positional script, e.g. `eval`). Adding an interpreter to the
+ *  `commandFlag` (a `-c`-style script flag), `commandFromArgs`
+ *  (positional script, e.g. `eval`) or `scriptFromRest` (`watch`, `sg`). Adding an interpreter to the
  *  registry auto-updates this predicate — no second list to drift.
  *
  *  Basename-normalized so `/usr/bin/bash` resolves like `bash`.
@@ -33,5 +33,9 @@ function basename(name: string): string {
 export function isShellInterpreter(name: string): boolean {
   const schema = lookupWrapper(basename(name));
   if (!schema) return false;
-  return schema.commandFlag !== undefined || schema.commandFromArgs !== undefined;
+  return (
+    schema.commandFlag !== undefined ||
+    schema.commandFromArgs !== undefined ||
+    schema.scriptFromRest !== undefined
+  );
 }

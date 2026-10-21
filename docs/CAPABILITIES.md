@@ -173,10 +173,14 @@ should check `chain.length` on the returned array.
 ### Gaps the unwrap does not see
 
 A command the registry does not list returns `plain`: the inner command sits in `args`, with no marker that a command ran
-inside it. These are not in `WRAPPERS` yet: `setsid`, `stdbuf`, `ionice`, `flock`, `chroot`, `watch`, `strace`,
-`unshare`, `systemd-run`, `sg`, `busybox <applet>`, and `fish -c`. For example, `setsid rm -rf /` gives `plain` with
-`cmd: "setsid"`, and `fish -c "rm -rf /"` gives `plain` with `args: ["rm -rf /"]`. Add one per call with
-`UnwrapOptions.wrapperResolver` (section 7) until it is in the registry.
+inside it. These are not in `WRAPPERS` yet: `busybox <applet>`, `fish -c`, and any command a consumer added of their
+own. For example, `busybox rm -rf /` gives `plain` with `cmd: "busybox"`, and `fish -c "rm -rf /"` gives `plain` with
+`args: ["rm -rf /"]`. Add one per call with `UnwrapOptions.wrapperResolver` (section 7) until it is in the registry.
+
+Known gaps inside the introducers that are in the registry (section 6): `torsocks on|off|show|sh` are modes, not
+commands, so `torsocks on` reads as a wrapped command named `on`; `strace` and `unshare`/`nsenter` take only the long
+value options the registry lists in the space form (the `=` form always works); `nsenter -S`/`-G` take a value glued
+only (`-S0`, `--setuid=0`), as getopt does for an optional argument.
 
 A script fed on stdin is not seen either. `echo "rm -rf /" | sh` and `bash <<< "rm -rf /"` give a `plain` `sh` or `bash`
 with no args; the script is only an argument of the upstream command (`echo`), unmarked.
@@ -197,15 +201,15 @@ per-call `wrapperResolver`. For `sudo rm`, the inner `rm` is `plain` — the cha
 
 **Lookup is by basename** (since 0.9.0-beta.0): `/usr/bin/sudo rm`, `/bin/bash -c "…"` and `./env rm` unwrap exactly like `sudo rm`, `bash -c "…"` and `env rm`, through `unwrapCall`, `unwrapCallParsed`, `unwrapDeep` and `unwrapDeepParsed`. The path stays as written in `wrapper` / `cmd`; only the registry lookup normalizes it.
 
-All 23 recognized wrappers fall into three categories. `isShellInterpreter(name)` returns true for wrappers that carry
+All 43 recognized wrappers fall into three categories. `isShellInterpreter(name)` returns true for wrappers that carry
 a **script payload** (a `-c`-style flag or positional script args). It returns false for everything else — including
 privilege escalators and command-introducers. Basename-normalized: `isShellInterpreter("/usr/bin/bash") === true`.
 
 | Category | Wrappers | `isShellInterpreter` |
 |---|---|---|
 | Privilege escalators | `sudo`, `doas`, `run0`, `pkexec`, `gosu`, `setpriv` | `false` |
-| Shell interpreters | `bash`, `sh`, `zsh`, `dash`, `ash`, `ksh`, `mksh`, `eval`, `su`, `runuser` | `true` |
-| Command-introducers | `env`, `timeout`, `nice`, `nohup`, `command`, `exec`, `xargs` | `false` |
+| Shell interpreters | `bash`, `sh`, `zsh`, `dash`, `ash`, `ksh`, `mksh`, `eval`, `su`, `runuser`, `flock`, `watch`, `sg` | `true` |
+| Command-introducers | `env`, `timeout`, `nice`, `nohup`, `command`, `exec`, `xargs`, `setsid`, `stdbuf`, `ionice`, `chroot`, `strace`, `ltrace`, `unshare`, `nsenter`, `systemd-run`, `chrt`, `taskset`, `time`, `firejail`, `proxychains`, `proxychains4`, `torsocks` | `false` |
 
 Notes on the table:
 
@@ -215,6 +219,17 @@ Notes on the table:
 - `env`, `timeout`, `nice`, `nohup` are command-introducers (added v0.8.0), `command` since v0.8.1-beta.0: they prefix another
   command but do not interpret a script.
 
+- Added v0.9.0-beta.0, each read from its man page (URLs in `tests/introducers-more.test.ts`):
+  - `setsid`, `stdbuf`, `ionice`, `strace`, `ltrace`, `unshare`, `nsenter`, `systemd-run`, `time` (the binary: a bare
+    `time` is a shell keyword, so it appears as a call only as `\time`, `/usr/bin/time` or behind another wrapper),
+    `firejail`, `proxychains`, `proxychains4`, `torsocks`: skip their own flags, then the inner command. Flags that act
+    on a running process and run nothing (`ionice -p`, `chrt -p`/`-m`, `taskset -p`) give `plain`.
+  - `chroot NEWROOT [CMD]`, `taskset MASK CMD`, `chrt [PRIORITY] CMD` skip one leading positional (`chrt` only when it
+    is a number). `chroot NEWROOT` alone runs the default shell and stays `plain`.
+  - `flock FILE CMD`, `flock FILE -c SCRIPT` / `--command SCRIPT`, `watch`, and `sg GROUP [-c] CMD` carry a script and
+    are `wrapped-script`, so `isShellInterpreter` is true for them. `watch` joins its words and runs `sh -c` (also with
+    `-x`, over-approximated); `sg` passes one string to `/bin/sh`.
+  - `caffeinate` is macOS only and not added.
 - `xargs [opts] cmd args` (added v0.9.0-beta.0) is a command-introducer: the inner command is the first word after
   xargs's own options (value-taking options are skipped; see the registry for the list). `xargs` with no command runs
   `echo` and stays `plain`. `{}` and other replacement strings stay in the inner `args`.

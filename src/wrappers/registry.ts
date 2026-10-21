@@ -52,6 +52,19 @@ export interface WrapperSchema {
    *  A flag cluster containing any of these letters (`-v`, `-V`, `-pv`)
    *  makes `unwrapCall` return `plain`, never `wrapped`. */
   lookupFlagChars?: string;
+  /** Long spellings of the same lookup flags (`chrt --pid`, `ionice --pid=1`).
+   *  Matched on the part before any `=`. */
+  lookupFlags?: ReadonlySet<string>;
+  /** Long spelling of `commandFlag` (`flock --command SCRIPT`,
+   *  `--command=SCRIPT`). */
+  commandLongFlag?: string;
+  /** The words after the wrapper's own flags and leading positionals are a
+   *  shell script, not a command: `watch` joins them and runs `sh -c`
+   *  ("concat"), `sg GROUP CMD` passes one string to `/bin/sh` ("first"). */
+  scriptFromRest?: "concat" | "first";
+  /** When true, `leadingPositionals` are skipped only if they are all digits
+   *  (`chrt PRIORITY cmd`, where the priority is optional for some policies). */
+  leadingNumeric?: boolean;
 }
 
 const SHELL_SCHEMA: WrapperSchema = {
@@ -219,6 +232,238 @@ export const WRAPPERS: Readonly<Record<string, WrapperSchema>> = {
     flagsWithArg: new Set(),
     longEq: false,
     lookupFlagChars: "vV",
+  },
+  // More command introducers, each from its man page (URLs in
+  // tests/introducers-more.test.ts).
+  setsid: { flagsWithArg: new Set(), longEq: false },
+  stdbuf: {
+    flagsWithArg: new Set(["-i", "-o", "-e", "--input", "--output", "--error"]),
+    longEq: true,
+  },
+  //   ionice -p/-P/-u act on running processes (lists of ids), nothing runs.
+  ionice: {
+    flagsWithArg: new Set(["-c", "-n", "--class", "--classdata"]),
+    longEq: true,
+    lookupFlagChars: "pPu",
+    lookupFlags: new Set(["--pid", "--pgid", "--uid"]),
+  },
+  //   flock [opts] FILE CMD ARGS | flock [opts] FILE -c SCRIPT | flock FD
+  flock: {
+    flagsWithArg: new Set([
+      "-w",
+      "-E",
+      "--timeout",
+      "--wait",
+      "--conflict-exit-code",
+      "--start",
+      "--length",
+    ]),
+    longEq: true,
+    commandFlag: "-c",
+    commandFlagGlued: true,
+    commandLongFlag: "--command",
+    leadingPositionals: 1,
+  },
+  //   chroot [opts] NEWROOT [CMD]; no CMD runs "$SHELL -i" and stays plain.
+  chroot: {
+    flagsWithArg: new Set(["--userspec", "--groups"]),
+    longEq: true,
+    leadingPositionals: 1,
+  },
+  //   watch joins its words and runs `sh -c` (also with -x, over-approximated).
+  watch: {
+    flagsWithArg: new Set(["-n", "-q", "-s", "--interval", "--equexit", "--shotsdir"]),
+    longEq: true,
+    scriptFromRest: "concat",
+  },
+  strace: {
+    flagsWithArg: new Set([
+      "-a",
+      "-b",
+      "-e",
+      "-I",
+      "-o",
+      "-O",
+      "-p",
+      "-P",
+      "-s",
+      "-S",
+      "-U",
+      "-X",
+      "-E",
+      "-u",
+      "--env",
+      "--attach",
+      "--user",
+      "--argv0",
+      "--detach-on",
+      "--output",
+      "--syscall-limit",
+      "--trace",
+      "--trace-path",
+      "--signal",
+      "--status",
+      "--columns",
+      "--abbrev",
+      "--verbose",
+      "--raw",
+      "--read",
+      "--write",
+      "--inject",
+      "--fault",
+      "--string-limit",
+      "--const-print-style",
+    ]),
+    longEq: true,
+  },
+  ltrace: {
+    flagsWithArg: new Set([
+      "-a",
+      "-A",
+      "-D",
+      "-e",
+      "-F",
+      "-l",
+      "-n",
+      "-o",
+      "-p",
+      "-s",
+      "-u",
+      "-w",
+      "-x",
+      "--align",
+      "--debug",
+      "--library",
+      "--indent",
+      "--output",
+      "--where",
+    ]),
+    longEq: true,
+  },
+  //   Namespace flags (-m -u -i -n -p -U -C -T) take an optional value, glued
+  //   only; the others take a value as the next word.
+  unshare: {
+    flagsWithArg: new Set([
+      "-R",
+      "-w",
+      "-S",
+      "-G",
+      "-l",
+      "--root",
+      "--wd",
+      "--setuid",
+      "--setgid",
+      "--load-interp",
+      "--propagation",
+      "--setgroups",
+      "--map-user",
+      "--map-group",
+      "--map-users",
+      "--map-groups",
+      "--owner",
+      "--monotonic",
+      "--boottime",
+    ]),
+    longEq: true,
+    gluedValueChars: "muinpUCT",
+  },
+  nsenter: {
+    flagsWithArg: new Set(["-t", "-N", "-W", "--target", "--net-socket", "--wdns"]),
+    longEq: true,
+    gluedValueChars: "muinpCUTSGrw",
+  },
+  "systemd-run": {
+    flagsWithArg: new Set([
+      "-H",
+      "-M",
+      "-C",
+      "-u",
+      "-p",
+      "-E",
+      "--host",
+      "--machine",
+      "--capsule",
+      "--unit",
+      "--property",
+      "--description",
+      "--slice",
+      "--expand-environment",
+      "--service-type",
+      "--uid",
+      "--gid",
+      "--nice",
+      "--working-directory",
+      "--root-directory",
+      "--setenv",
+      "--output",
+      "--json",
+      "--job-mode",
+      "--background",
+      "--path-property",
+      "--socket-property",
+      "--timer-property",
+      "--on-active",
+      "--on-boot",
+      "--on-startup",
+      "--on-unit-active",
+      "--on-unit-inactive",
+      "--on-calendar",
+    ]),
+    longEq: true,
+  },
+  //   sg GROUP [-c] COMMAND: COMMAND is one string run by /bin/sh.
+  sg: {
+    flagsWithArg: new Set(),
+    longEq: false,
+    commandFlag: "-c",
+    leadingPositionals: 1,
+    scriptFromRest: "first",
+  },
+  //   chrt [opts] [PRIORITY] cmd; -p and -m act on a running pid or print.
+  chrt: {
+    flagsWithArg: new Set([
+      "-T",
+      "-P",
+      "-D",
+      "--sched-runtime",
+      "--sched-period",
+      "--sched-deadline",
+    ]),
+    longEq: true,
+    leadingPositionals: 1,
+    leadingNumeric: true,
+    lookupFlagChars: "pm",
+    lookupFlags: new Set(["--pid", "--max"]),
+  },
+  //   taskset [opts] MASK|LIST cmd; -p acts on a running pid.
+  taskset: {
+    flagsWithArg: new Set(),
+    longEq: false,
+    leadingPositionals: 1,
+    lookupFlagChars: "p",
+    lookupFlags: new Set(["--pid"]),
+  },
+  //   The time binary (bare `time` is a shell keyword, not a call).
+  time: {
+    flagsWithArg: new Set(["-f", "-o", "--format", "--output"]),
+    longEq: true,
+  },
+  firejail: { flagsWithArg: new Set(), longEq: true },
+  proxychains: { flagsWithArg: new Set(["-f"]), longEq: false },
+  proxychains4: { flagsWithArg: new Set(["-f"]), longEq: false },
+  //   torsocks on|off|show|sh are modes, not commands; stays a known gap.
+  torsocks: {
+    flagsWithArg: new Set([
+      "-u",
+      "-p",
+      "-a",
+      "-P",
+      "--user",
+      "--pass",
+      "--address",
+      "--port",
+    ]),
+    longEq: true,
   },
 };
 

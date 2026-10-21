@@ -95,11 +95,21 @@ export function unwrapCall(
     if (sf) return scriptResult(resolved, call, rawArgs, sf.script, sf.next);
     // Lookup flag (`command -v rm`): nothing executes, so nothing is wrapped.
     if (
-      lookupChars &&
-      /^-[A-Za-z]+$/.test(lit) &&
-      [...lit.slice(1)].some((ch) => lookupChars.includes(ch))
+      (lookupChars &&
+        /^-[A-Za-z0-9]+$/.test(lit) &&
+        [...lit.slice(1)].some((ch) => lookupChars.includes(ch))) ||
+      schema.lookupFlags?.has(lit.split("=")[0] ?? lit)
     ) {
       return plain(resolved);
+    }
+    // Long script flag (`flock --command SCRIPT`, `--command=SCRIPT`).
+    const long = schema.commandLongFlag;
+    if (long && lit === long) {
+      const w = rawArgs[i + 1];
+      return scriptResult(resolved, call, rawArgs, w ? wordToLit(w) : undefined, i + 2);
+    }
+    if (long && lit.startsWith(`${long}=`)) {
+      return scriptResult(resolved, call, rawArgs, lit.slice(long.length + 1), i + 1);
     }
     if (schema.longEq && lit.startsWith("--") && lit.includes("=")) {
       i++;
@@ -124,7 +134,7 @@ export function unwrapCall(
       continue;
     }
     // Leading positional(s): su/gosu user, timeout duration. Skip them.
-    if (leadingRemaining > 0) {
+    if (leadingRemaining > 0 && (!schema.leadingNumeric || /^[0-9]+$/.test(lit))) {
       leadingRemaining--;
       i++;
       continue;
@@ -148,6 +158,9 @@ export function unwrapCall(
       raw: resolved.raw,
     };
   }
+
+  // `watch`, `sg`: the rest is a script for sh, not a command.
+  if (schema.scriptFromRest) return restScript(resolved, call, rawArgs, i, schema);
 
   const innerArgs = rawArgs.slice(i);
   const firstInner = innerArgs[0];
@@ -217,6 +230,21 @@ function scriptResult(
     args: trailingArgs,
     raw: call,
   };
+}
+
+/** The words from `from` on are a shell script: all of them joined by spaces
+ *  ("concat"), or just the first ("first"). A dynamic word makes it opaque. */
+function restScript(
+  resolved: ResolvedCall,
+  call: CallExprNode,
+  rawArgs: readonly Word[],
+  from: number,
+  schema: WrapperSchema
+): UnwrappedCall {
+  const take = schema.scriptFromRest === "first" ? 1 : rawArgs.length - from;
+  const lits = rawArgs.slice(from, from + take).map((w) => wordToLit(w));
+  const script = lits.some((l) => l === null) ? null : lits.join(" ");
+  return scriptResult(resolved, call, rawArgs, script, from + take);
 }
 
 type ClusterScan =
