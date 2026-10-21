@@ -20,6 +20,13 @@ export interface WrapperSchema {
   /** When set, this flag's value is itself a shell command string
    *  (`bash -c "..."`). */
   commandFlag?: string;
+  /** When true, `commandFlag` takes its value attached (`su -crm`), so any
+   *  text after the letter is the script. Shells treat -c as a boolean, so
+   *  letters after it (`bash -ce SCRIPT`) are more flags. */
+  commandFlagGlued?: boolean;
+  /** Short-flag letters whose value is only ever glued (`xargs -ifoo`): the
+   *  rest of the word is the value and the next word is never consumed. */
+  gluedValueChars?: string;
   /** Number of leading positionals to skip before the inner command —
    *  the username for `su USER -c …` / `gosu USER cmd`, the duration
    *  for `timeout DURATION cmd`. Default 0. */
@@ -114,6 +121,7 @@ export const WRAPPERS: Readonly<Record<string, WrapperSchema>> = {
     ]),
     longEq: true,
     commandFlag: "-c",
+    commandFlagGlued: true,
   },
   setpriv: {
     flagsWithArg: new Set([
@@ -130,6 +138,7 @@ export const WRAPPERS: Readonly<Record<string, WrapperSchema>> = {
     flagsWithArg: new Set(["-s", "-G", "--shell", "--supp-group"]),
     longEq: false,
     commandFlag: "-c",
+    commandFlagGlued: true,
     leadingPositionals: 1,
   },
   // POSIX shell wrappers carrying a script via -c. Not privilege
@@ -147,7 +156,9 @@ export const WRAPPERS: Readonly<Record<string, WrapperSchema>> = {
   //   exec rm -rf /   — args[1:] replace the current process
   // exec is also handled as a normal wrapper since args[1:] IS the inner command.
   eval: { flagsWithArg: new Set(), longEq: false, commandFromArgs: "concat" },
-  exec: { flagsWithArg: new Set(), longEq: false },
+  exec: { flagsWithArg: new Set(["-a"]), longEq: false },
+  // builtin eval / exec / command run the builtin, so unwrap its inner call.
+  builtin: { flagsWithArg: new Set(), longEq: false },
   // Command-introducing wrappers: run another command, like sudo/exec,
   // but are NOT privilege escalators and NOT script interpreters
   // (isShellInterpreter stays false - no commandFlag/commandFromArgs).
@@ -201,6 +212,7 @@ export const WRAPPERS: Readonly<Record<string, WrapperSchema>> = {
       "--process-slot-var",
     ]),
     longEq: true,
+    gluedValueChars: "eil",
   },
   //   command [-p] cmd args - run cmd, skipping shell functions and aliases.
   command: {

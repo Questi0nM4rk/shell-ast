@@ -90,34 +90,9 @@ export function unwrapCall(
     const lit = wordToLit(arg);
     if (lit === null) break; // dynamic — stop walking
 
-    // commandFlag (-c) or env's split-string flag — extract the script string.
+    // env's split-string flag — extract the script string.
     const sf = scriptFlagAt(schema, lit, rawArgs, i);
-    if (sf) {
-      if (sf.script === null || sf.script === undefined) {
-        // bash -c with no value or dynamic value → opaque
-        return {
-          kind: "wrapped-opaque",
-          wrapper: resolved.cmd,
-          reason: sf.script === undefined ? "missing-script" : "dynamic-script",
-          flags: resolved.flags,
-          args: resolved.args,
-          raw: call,
-        };
-      }
-      const trailingArgs: ResolvedArg[] = [];
-      for (const w of rawArgs.slice(sf.next)) {
-        const t = wordToLit(w);
-        trailingArgs.push(t === null ? DYNAMIC : t);
-      }
-      return {
-        kind: "wrapped-script",
-        wrapper: resolved.cmd,
-        script: sf.script,
-        flags: resolved.flags,
-        args: trailingArgs,
-        raw: call,
-      };
-    }
+    if (sf) return scriptResult(resolved, call, rawArgs, sf.script, sf.next);
     // Lookup flag (`command -v rm`): nothing executes, so nothing is wrapped.
     if (
       lookupChars &&
@@ -128,6 +103,16 @@ export function unwrapCall(
     }
     if (schema.longEq && lit.startsWith("--") && lit.includes("=")) {
       i++;
+      continue;
+    }
+    // Short cluster (`-lc SCRIPT`, `-Eu root`, `-c"SCRIPT"`): -c carries the
+    // script, a value-taking letter consumes its value.
+    const cluster = scanShortCluster(schema, lit, rawArgs, i);
+    if (cluster?.kind === "script") {
+      return scriptResult(resolved, call, rawArgs, cluster.script, cluster.next);
+    }
+    if (cluster) {
+      i = cluster.next;
       continue;
     }
     if (schema.flagsWithArg.has(lit)) {
@@ -199,8 +184,79 @@ export function unwrapCall(
   };
 }
 
-/** Match a script-carrying flag at rawArgs[i]: `-c SCRIPT` (commandFlag), or
- *  env's `-S STR`, `-iS STR`, `-STR`, `--split-string STR`, `--split-string=STR`.
+/** Build the result for a script-carrying flag. `script` is the string, null
+ *  when dynamic, undefined when the flag has no value; `next` is the index of
+ *  the first argument after the script. */
+function scriptResult(
+  resolved: ResolvedCall,
+  call: CallExprNode,
+  rawArgs: readonly Word[],
+  script: string | null | undefined,
+  next: number
+): UnwrappedCall {
+  if (script === null || script === undefined) {
+    return {
+      kind: "wrapped-opaque",
+      wrapper: resolved.cmd,
+      reason: script === undefined ? "missing-script" : "dynamic-script",
+      flags: resolved.flags,
+      args: resolved.args,
+      raw: call,
+    };
+  }
+  const trailingArgs: ResolvedArg[] = [];
+  for (const w of rawArgs.slice(next)) {
+    const t = wordToLit(w);
+    trailingArgs.push(t === null ? DYNAMIC : t);
+  }
+  return {
+    kind: "wrapped-script",
+    wrapper: resolved.cmd,
+    script,
+    flags: resolved.flags,
+    args: trailingArgs,
+    raw: call,
+  };
+}
+
+type ClusterScan =
+  | { kind: "script"; script: string | null | undefined; next: number }
+  | { kind: "skip"; next: number };
+
+/** Walk a short-flag word letter by letter, the way getopt does. `-c` ends
+ *  the scan with a script: the next word, or the rest of this word when it is
+ *  not just more flag letters (`-c"rm -rf /"`; for `su`/`runuser`, whose -c
+ *  takes an attached value, any rest). A value-taking letter consumes the rest
+ *  of the word, or the next word when nothing follows it (`-Eu root`).
+ *  Undefined when no letter takes a value, so the caller treats it as a bare
+ *  flag cluster. */
+function scanShortCluster(
+  schema: WrapperSchema,
+  lit: string,
+  rawArgs: readonly Word[],
+  i: number
+): ClusterScan | undefined {
+  if (!/^-[^-]/.test(lit)) return undefined;
+  for (let k = 1; k < lit.length; k++) {
+    const ch = lit.charAt(k);
+    const flag = `-${ch}`;
+    const rest = lit.slice(k + 1);
+    if (schema.commandFlag === flag) {
+      const glued =
+        rest !== "" && (schema.commandFlagGlued || !/^[A-Za-z]*$/.test(rest));
+      if (glued) return { kind: "script", script: rest, next: i + 1 };
+      const w = rawArgs[i + 1];
+      return { kind: "script", script: w ? wordToLit(w) : undefined, next: i + 2 };
+    }
+    if (schema.gluedValueChars?.includes(ch)) return { kind: "skip", next: i + 1 };
+    if (schema.flagsWithArg.has(flag)) {
+      return { kind: "skip", next: rest === "" ? i + 2 : i + 1 };
+    }
+  }
+  return undefined;
+}
+
+/** Match env's script-carrying flag at rawArgs[i]: `-S STR`, `-iS STR`, `-STR`, `--split-string STR`, `--split-string=STR`.
  *  `script` is the string, null when dynamic, undefined when the flag has no
  *  value; `next` is the index of the first argument after the script. */
 function scriptFlagAt(
@@ -213,7 +269,6 @@ function scriptFlagAt(
     const w = rawArgs[i + 1];
     return { script: w ? wordToLit(w) : undefined, next: i + 2 };
   };
-  if (schema.commandFlag && lit === schema.commandFlag) return valueAfter();
   if (!schema.splitString) return undefined;
   if (lit === "--split-string" || /^-[i0v]*S$/.test(lit)) return valueAfter();
   if (lit.startsWith("--split-string=")) {
