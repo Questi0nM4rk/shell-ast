@@ -2,7 +2,7 @@
 // Keeps the registry itself INTERNAL (per the v1.0 stability tiers) while
 // giving consumers a stable boolean lens.
 
-import { lookupWrapper } from "./registry.js";
+import { lookupOpaqueArgs, lookupWrapper } from "./registry.js";
 
 /** Strip a path prefix to its basename for registry lookup.
  *  `/usr/bin/bash` → `bash`, `./bash` → `bash`, `bash` → `bash`. */
@@ -18,7 +18,7 @@ function basename(name: string): string {
  *
  *  Derived from `WRAPPERS`: a row is a script interpreter iff it sets
  *  `commandFlag` (a `-c`-style script flag), `commandFromArgs`
- *  (positional script, e.g. `eval`) or `scriptFromRest` (`watch`, `sg`) or `scriptFile` (`source`, `.`). Adding an interpreter to the
+ *  (positional script, e.g. `eval`) or `scriptFromRest` (`watch`, `sg`) or `scriptFile` (`source`, `.`), or when it is in `OPAQUE_ARG_COMMANDS` (`vim`, `gdb`). Adding an interpreter to the
  *  registry auto-updates this predicate — no second list to drift.
  *
  *  Basename-normalized so `/usr/bin/bash` resolves like `bash`.
@@ -31,6 +31,7 @@ function basename(name: string): string {
  *  (shell interpreter → can't inspect the script) vs left alone
  *  (non-shell wrapper). See issue #12. */
 export function isShellInterpreter(name: string): boolean {
+  if (lookupOpaqueArgs(basename(name))) return true;
   const schema = lookupWrapper(basename(name));
   if (!schema) return false;
   return (

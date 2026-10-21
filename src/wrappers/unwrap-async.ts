@@ -4,7 +4,7 @@
 
 import type { CallExprNode, ShellFile } from "../types.js";
 import type { UnwrappedCall } from "./types.js";
-import { type UnwrapOptions, unwrapCall } from "./unwrap.js";
+import { scriptToParse, type UnwrapOptions, unwrapCall } from "./unwrap.js";
 
 /** Async unwrap that additionally pre-parses the script for any
  *  `wrapped-script` result. Consumers wanting to recurse into the
@@ -20,7 +20,7 @@ export async function unwrapCallParsed(
   const u = unwrapCall(call, opts);
   if (!u || u.kind !== "wrapped-script") return u;
   try {
-    const innerAst = await parse(u.script);
+    const innerAst = await parse(scriptToParse(u));
     return { ...u, innerAst };
   } catch {
     // Inner script is shell-syntactically invalid — return without

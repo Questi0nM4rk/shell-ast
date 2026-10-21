@@ -78,6 +78,10 @@ export interface WrapperSchema {
   userFlags?: ReadonlySet<string>;
   /** A word like `+x` / `+e` is a flag, not the inner command (shells). */
   plusFlags?: boolean;
+  /** A shell that reads its script from stdin when it is given no script file
+   *  (`echo x | bash`, `echo x | fish`). `findStdinScripts` follows a pipe or
+   *  redirect into it; `flagsWithArg` says which options take a value. */
+  stdinShell?: boolean;
   /** xargs: `-I R`, `-iR`, `--replace[=R]` name a replacement string; inner
    *  words holding it are filled from stdin, so they are not literals. */
   replaceString?: boolean;
@@ -89,6 +93,7 @@ const SHELL_SCHEMA: WrapperSchema = {
   longEq: false,
   commandFlag: "-c",
   plusFlags: true,
+  stdinShell: true,
 };
 
 /** Recognized wrappers. Lookup is exact-match on the resolved command
@@ -155,6 +160,7 @@ export const WRAPPERS: Readonly<Record<string, WrapperSchema>> = {
     longEq: true,
     commandFlag: "-c",
     commandFlagGlued: true,
+    commandLongFlag: "--command",
     // `runuser -l root -c …` names the user as a positional, `-u root` as a flag.
     leadingPositionals: 1,
     userFlags: new Set(["-u", "--user"]),
@@ -175,6 +181,7 @@ export const WRAPPERS: Readonly<Record<string, WrapperSchema>> = {
     longEq: false,
     commandFlag: "-c",
     commandFlagGlued: true,
+    commandLongFlag: "--command",
     leadingPositionals: 1,
   },
   // POSIX shell wrappers carrying a script via -c. Not privilege
@@ -187,6 +194,28 @@ export const WRAPPERS: Readonly<Record<string, WrapperSchema>> = {
   ash: SHELL_SCHEMA,
   ksh: SHELL_SCHEMA,
   mksh: SHELL_SCHEMA,
+  //   fish -c SCRIPT / --command=SCRIPT; `-C` / `--init-command` also run code, so
+  //   they are in OPAQUE_ARG_COMMANDS. No `+x` flags, and the value options are fish's.
+  fish: {
+    flagsWithArg: new Set([
+      "-C",
+      "-d",
+      "-o",
+      "-D",
+      "-f",
+      "--init-command",
+      "--debug",
+      "--debug-output",
+      "--debug-stack-frames",
+      "--features",
+      "--profile",
+      "--profile-startup",
+    ]),
+    longEq: true,
+    commandFlag: "-c",
+    commandLongFlag: "--command",
+    stdinShell: true,
+  },
   // `source FILE` / `. FILE` run FILE in the current shell, so FILE is a script
   // exactly as `bash FILE`: it surfaces as the inner command, and `source <(...)`
   // or `source $F` is wrapped-opaque.
@@ -256,6 +285,16 @@ export const WRAPPERS: Readonly<Record<string, WrapperSchema>> = {
     gluedValueChars: "eil",
     replaceString: true,
   },
+  //   trap [-lp] [--] ACTION SIGNAL...: ACTION is shell code that runs on the
+  //   signal; -l / -p only list, so nothing is wrapped.
+  trap: {
+    flagsWithArg: new Set(),
+    longEq: false,
+    scriptFromRest: "first",
+    lookupFlagChars: "lp",
+  },
+  //   `time -- cmd`: the shell keyword is parsed with `--` as the command name.
+  "--": { flagsWithArg: new Set(), longEq: false },
   //   command [-p] cmd args - run cmd, skipping shell functions and aliases.
   command: {
     flagsWithArg: new Set(),
@@ -509,6 +548,16 @@ export const WRAPPERS: Readonly<Record<string, WrapperSchema>> = {
     flagsWithArg: new Set(["-f", "-o", "--format", "--output"]),
     longEq: true,
   },
+  // Command introducers from their man pages: `CMD [options] COMMAND ARGS`.
+  unbuffer: { flagsWithArg: new Set(), longEq: false },
+  chronic: { flagsWithArg: new Set(), longEq: false },
+  eatmydata: { flagsWithArg: new Set(), longEq: false },
+  fakeroot: {
+    flagsWithArg: new Set(["-l", "-i", "-s", "-b", "--lib", "--faked", "--fd-base"]),
+    longEq: true,
+  },
+  //   valgrind takes every value as --opt=value.
+  valgrind: { flagsWithArg: new Set(), longEq: true },
   firejail: { flagsWithArg: new Set(), longEq: true },
   proxychains: { flagsWithArg: new Set(["-f"]), longEq: false },
   proxychains4: { flagsWithArg: new Set(["-f"]), longEq: false },
@@ -527,6 +576,51 @@ export const WRAPPERS: Readonly<Record<string, WrapperSchema>> = {
     longEq: true,
   },
 };
+
+/** Commands that run code given in an option's value, in a language this
+ *  library does not parse (vim's ex commands, gdb's commands, fish's init
+ *  command). Any use of such an option is `wrapped-opaque`: the call is marked
+ *  instead of emulated. */
+export interface OpaqueArgs {
+  /** Options whose value is code; matched whole or before an `=`. */
+  flags: ReadonlySet<string>;
+  /** A word starting with `+` is a command too (`vim +'!cmd'`). */
+  plus?: boolean;
+}
+
+const VIM_OPAQUE: OpaqueArgs = { flags: new Set(["-c", "--cmd"]), plus: true };
+const GDB_OPAQUE: OpaqueArgs = {
+  flags: new Set([
+    "-ex",
+    "--ex",
+    "-iex",
+    "--iex",
+    "-x",
+    "-ix",
+    "--eval-command",
+    "--init-eval-command",
+    "--command",
+    "--init-command",
+  ]),
+};
+
+export const OPAQUE_ARG_COMMANDS: Readonly<Record<string, OpaqueArgs>> = {
+  vim: VIM_OPAQUE,
+  vi: VIM_OPAQUE,
+  nvim: VIM_OPAQUE,
+  view: VIM_OPAQUE,
+  ex: VIM_OPAQUE,
+  gvim: VIM_OPAQUE,
+  gdb: GDB_OPAQUE,
+  fish: { flags: new Set(["-C", "--init-command"]) },
+};
+
+/** The opaque-option table for a command name, or undefined. Own keys only. */
+export function lookupOpaqueArgs(name: string): OpaqueArgs | undefined {
+  return Object.hasOwn(OPAQUE_ARG_COMMANDS, name)
+    ? OPAQUE_ARG_COMMANDS[name]
+    : undefined;
+}
 
 /** The schema for a command name, or undefined. Own keys only, so a command
  *  named `toString` or `constructor` is not an inherited Object member. */

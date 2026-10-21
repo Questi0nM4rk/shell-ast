@@ -360,6 +360,20 @@ function wordCells(w: Word): { cells: Cell[]; dynamic: boolean } {
   return { cells, dynamic };
 }
 
+/** True when `w` has an unquoted `*`, `?` or a `[...]` bracket pattern, which
+ *  bash expands against the file system. A lone `[` (the test command) is not one. */
+function hasUnquotedGlob(w: Word): boolean {
+  const { cells } = wordCells(w);
+  let open = false;
+  for (const { ch, quoted } of cells) {
+    if (quoted) continue;
+    if (ch === "*" || ch === "?") return true;
+    if (ch === "[") open = true;
+    else if (ch === "]" && open) return true;
+  }
+  return false;
+}
+
 /** The words of `{a..e}`, `{1..10..2}`, `{01..10}`; null when `inner` is not a
  *  sequence, which bash leaves as written. */
 function sequenceWords(inner: Cell[]): Cell[][] | null {
@@ -800,6 +814,9 @@ export function resolveFlags(
   if (!firstArg) return null;
   const firstLit = wordToLit(firstArg);
   if (firstLit === null) return null;
+  // `/bin/[r]m` is a pattern: bash runs whatever file it matches, so the name
+  // is not a literal a consumer can compare.
+  if (hasUnquotedGlob(firstArg)) return null;
 
   const toolBasename = basenameForLookup(firstLit);
   const valueFlags = mergedValueFlags(toolBasename, opts);

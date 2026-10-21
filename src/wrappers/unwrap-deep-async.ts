@@ -11,7 +11,7 @@ import { basenameForLookup } from "../flags.js";
 import type { CallExprNode, ShellFile } from "../types.js";
 import { lookupWrapper } from "./registry.js";
 import type { UnwrappedCall } from "./types.js";
-import { type UnwrapOptions, unwrapCall } from "./unwrap.js";
+import { scriptToParse, type UnwrapOptions, unwrapCall } from "./unwrap.js";
 
 const MAX_CHAIN_DEPTH = 100;
 
@@ -52,7 +52,7 @@ export async function unwrapDeepParsed(
     if (u.kind === "wrapped-script") {
       let innerAst: ShellFile | undefined;
       try {
-        innerAst = await parse(u.script);
+        innerAst = await parse(scriptToParse(u));
       } catch {
         chain.push(u);
         break;

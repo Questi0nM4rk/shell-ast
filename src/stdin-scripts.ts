@@ -18,20 +18,23 @@ import type {
   BinaryCmd,
   CallExprNode,
   IfClause,
+  ProcSubst,
   Redirect,
   ShellFile,
   ShellNode,
   Stmt,
+  Word,
 } from "./types.js";
 import { walk } from "./walk.js";
-import { lookupWrapper } from "./wrappers/registry.js";
+import { lookupWrapper, type WrapperSchema } from "./wrappers/registry.js";
 import type { UnwrapOptions } from "./wrappers/unwrap.js";
 import { unwrapDeep } from "./wrappers/unwrap-deep.js";
 
 /** A shell that reads its script from stdin. */
 export interface StdinScript {
   /** How the script reaches stdin: a pipe, `<<<`, `<<` / `<<-`, or any other
-   *  stdin redirect (`bash < script.sh`; always DYNAMIC). */
+   *  stdin redirect (`bash < script.sh`; always DYNAMIC). `redirect` is also
+   *  what a process substitution (`echo x > >(sh)`) and `exec 0<<< x` report. */
   source: "pipe" | "herestring" | "heredoc" | "redirect";
   /** The shell call as written, wrappers included (`sudo -u root bash`). */
   shellCall: CallExprNode;
@@ -49,11 +52,39 @@ export interface StdinScript {
   innerAst?: ShellFile;
 }
 
-const SH_SCHEMA = lookupWrapper("sh");
-// `source /dev/stdin` runs what arrives on stdin.
+// `bash /dev/stdin` and `source /dev/stdin` run what arrives on stdin.
 const STDIN_FILES = new Set(["/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"]);
-// Options of a shell that take a value, so the value is not mistaken for a script file.
-const SHELL_VALUE_OPTS = new Set(["-o", "+o", "-O", "+O", "--rcfile", "--init-file"]);
+// Commands that read a job script from stdin, and the letters of the options
+// that give it another source or run nothing (`at -f FILE`, `at -l`).
+const STDIN_RUNNERS: Readonly<Record<string, string>> = {
+  at: "flrdcV",
+  batch: "flrdcV",
+};
+
+/** True when a flag word of `schema` (`sudo -s`, `-i`, `--shell`, in a cluster
+ *  or not) is among the arguments of `call`. */
+function hasShellFlag(call: CallExprNode, schema: WrapperSchema): boolean {
+  const flags = schema.shellFlags;
+  if (!flags) return false;
+  return call.args.slice(1).some((w) => {
+    const lit = wordToLit(w);
+    if (lit === null) return false;
+    if (flags.has(lit)) return true;
+    return /^-[^-]/.test(lit) && [...lit.slice(1)].some((ch) => flags.has(`-${ch}`));
+  });
+}
+
+/** True when `call` has a short flag cluster with one of `letters`. */
+function hasShortFlag(call: CallExprNode, letters: string): boolean {
+  return call.args.slice(1).some((w) => {
+    const lit = wordToLit(w);
+    return (
+      lit !== null &&
+      /^-[^-]/.test(lit) &&
+      [...lit.slice(1)].some((c) => letters.includes(c))
+    );
+  });
+}
 
 /** The shell name when `call` runs a shell that reads stdin: through any
  *  wrappers, and with no script file (`bash x.sh`), no `-c`, unless `-s`. */
@@ -67,22 +98,29 @@ function stdinShell(call: CallExprNode, opts?: UnwrapOptions): string | undefine
       const lit = file ? wordToLit(file) : null;
       return lit !== null && STDIN_FILES.has(lit) ? name : undefined;
     }
-    if (SH_SCHEMA === undefined || schema !== SH_SCHEMA) continue;
-    return readsStdin(u.raw) ? name : undefined;
+    // `sudo -s` with no command is a root shell: it was left `plain`.
+    if (u.kind === "plain" && schema && hasShellFlag(u.raw, schema)) return name;
+    const runner = Object.hasOwn(STDIN_RUNNERS, name) ? STDIN_RUNNERS[name] : undefined;
+    if (u.kind === "plain" && runner !== undefined) {
+      return hasShortFlag(u.raw, runner) ? undefined : name;
+    }
+    if (!schema?.stdinShell) continue;
+    return readsStdin(u.raw, schema) ? name : undefined;
   }
   return undefined;
 }
 
-/** A shell reads stdin when it has no positional argument, or `-s` came first. */
-function readsStdin(shell: CallExprNode): boolean {
+/** A shell reads stdin when it has no positional argument, or `-s` came first,
+ *  or the script file is `/dev/stdin`. */
+function readsStdin(shell: CallExprNode, schema: WrapperSchema): boolean {
   let dashS = false;
   const args = shell.args.slice(1);
   for (let i = 0; i < args.length; i++) {
     const word = args[i];
     const lit = word ? wordToLit(word) : null;
     if (lit === null) return dashS; // a dynamic word may be a script file
-    if (lit === "--") return dashS || i + 1 >= args.length;
-    if (SHELL_VALUE_OPTS.has(lit)) {
+    if (lit === "--") return dashS || i + 1 >= args.length || isStdinFile(args[i + 1]);
+    if (schema.flagsWithArg.has(lit)) {
       i++;
       continue;
     }
@@ -91,9 +129,14 @@ function readsStdin(shell: CallExprNode): boolean {
       continue;
     }
     if (lit.startsWith("-")) continue; // --norc, a bare `-`
-    return dashS; // positional: a script file, or arguments after -s
+    return dashS || isStdinFile(word); // a script file, or arguments after -s
   }
   return true;
+}
+
+function isStdinFile(w: Word | undefined): boolean {
+  const lit = w ? wordToLit(w) : null;
+  return lit !== null && STDIN_FILES.has(lit);
 }
 
 function isPipe(cmd: Stmt["cmd"]): cmd is BinaryCmd {
@@ -158,6 +201,9 @@ function inherit(
       break;
     case "CaseClause":
       for (const item of cmd.items) give(item.stmts, false);
+      break;
+    case "BinaryCmd":
+      give([cmd.x, cmd.y], false); // `a && b`, `a || b`: an earlier one may read it
       break;
     case "TimeClause":
       if (cmd.stmt) give([cmd.stmt], true);
@@ -237,6 +283,7 @@ function producedText(original: CallExprNode, stmt: Stmt): string | typeof DYNAM
  *  ``` */
 export function findStdinScripts(ast: ShellNode, opts?: UnwrapOptions): StdinScript[] {
   const out: StdinScript[] = [];
+  const seen = new Set<string>();
   const add = (
     call: CallExprNode,
     source: StdinScript["source"],
@@ -245,36 +292,116 @@ export function findStdinScripts(ast: ShellNode, opts?: UnwrapOptions): StdinScr
   ) => {
     const shell = stdinShell(call, opts);
     if (shell === undefined) return;
+    // A function body is scanned once per call that feeds it, and once bare.
+    const key = JSON.stringify([
+      call.pos.offset,
+      source,
+      script === DYNAMIC ? null : script,
+    ]);
+    if (seen.has(key)) return;
+    seen.add(key);
     out.push({ source, shellCall: call, shell, script, ...(producer && { producer }) });
   };
-  // What each statement inherits on stdin from the compound or pipe around it.
-  const fed = new Map<Stmt, Feed>();
+  // Functions by name: a pipe or redirect into `f` reaches the body's stdin.
+  const funcs = new Map<string, Stmt>();
   walk(ast, {
-    Stmt(stmt) {
-      const r = stdinRedirect(stmt);
-      const feed = r ? feedOf(r) : fed.get(stmt);
-      const cmd = stmt.cmd;
-      if (!cmd) return;
-      if (isPipe(cmd)) {
-        if (feed) fed.set(cmd.x, feed);
-        const producer = lastOf(cmd.x);
-        const pcall = producer.cmd?.type === "CallExpr" ? producer.cmd : undefined;
-        fed.set(cmd.y, {
-          source: "pipe",
-          script: pcall ? producedText(pcall, producer) : DYNAMIC,
-          ...(pcall && { producer: pcall }),
-        });
-      } else if (cmd.type === "CoprocClause") {
-        // Whatever the script writes to the coproc's descriptor reaches it.
-        inherit(cmd, { source: "redirect", script: DYNAMIC }, fed);
-      } else if (feed && cmd.type === "CallExpr") {
-        add(cmd, feed.source, feed.script, feed.producer);
-      } else if (feed) {
-        inherit(cmd, feed, fed);
-      }
+    FuncDecl(d) {
+      funcs.set(d.name.value, d.body);
     },
   });
+  const active = new Set<string>();
+  // `exec 0<<< x` or `exec < f` sets stdin for every later command.
+  let execFeed: Feed | undefined;
+
+  const scan = (root: ShellNode, rootFeed?: Feed) => {
+    // What each statement inherits on stdin from the compound or pipe around it.
+    const fed = new Map<Stmt, Feed>();
+    if (rootFeed && root.type === "Stmt") fed.set(root, rootFeed);
+    walk(root, {
+      Stmt(stmt) {
+        const r = stdinRedirect(stmt);
+        const feed = r ? feedOf(r) : (fed.get(stmt) ?? execFeed);
+        const cmd = stmt.cmd;
+        outputSubstitutions(stmt, feed, fed);
+        if (!cmd) return;
+        if (isPipe(cmd)) {
+          if (feed) fed.set(cmd.x, feed);
+          const producer = lastOf(cmd.x);
+          const pcall = producer.cmd?.type === "CallExpr" ? producer.cmd : undefined;
+          fed.set(cmd.y, {
+            source: "pipe",
+            script: pcall ? producedText(pcall, producer) : DYNAMIC,
+            ...(pcall && { producer: pcall }),
+          });
+        } else if (cmd.type === "CoprocClause") {
+          // Whatever the script writes to the coproc's descriptor reaches it.
+          inherit(cmd, { source: "redirect", script: DYNAMIC }, fed);
+        } else if (cmd.type === "CallExpr" && r && isBareExec(cmd)) {
+          // The descriptor is closed with `exec 0<&-`, otherwise it is fed from now on.
+          const closes = r.op === "<&" && wordToLit(r.word) === "-";
+          execFeed = closes ? undefined : { ...feedOf(r), script: DYNAMIC };
+        } else if (feed && cmd.type === "CallExpr") {
+          add(cmd, feed.source, feed.script, feed.producer);
+          const name = cmd.args[0] ? wordToLit(cmd.args[0]) : null;
+          const body = name === null ? undefined : funcs.get(name);
+          if (name !== null && body && !active.has(name)) {
+            active.add(name);
+            scan(body, feed);
+            active.delete(name);
+          }
+        } else if (feed) {
+          inherit(cmd, feed, fed);
+        }
+      },
+    });
+  };
+
+  /** `cmd > >(sh)` and `echo x | tee >(sh)`: what is written to an output
+   *  process substitution is the stdin of the statements inside it. */
+  const outputSubstitutions = (
+    stmt: Stmt,
+    feed: Feed | undefined,
+    fed: Map<Stmt, Feed>
+  ) => {
+    const give = (w: Word, f: Feed) => {
+      for (const p of w.parts) {
+        if (p.type !== "ProcSubst" || p.op !== ">(") continue;
+        const one = (p as ProcSubst).stmts.length === 1;
+        for (const s of p.stmts) fed.set(s, one ? f : { ...f, script: DYNAMIC });
+      }
+    };
+    const call = stmt.cmd?.type === "CallExpr" ? stmt.cmd : undefined;
+    for (const r of stmt.redirs) {
+      if (![">", ">>", ">|", "&>", "&>>"].includes(r.op)) continue;
+      const stdout = r.n === null || r.n.value === "1";
+      const text = stdout && call ? producedText(call, stmt) : DYNAMIC;
+      give(r.word, {
+        source: "redirect",
+        script: r.op.startsWith("&") ? DYNAMIC : text,
+        ...(stdout && call && { producer: call }),
+      });
+    }
+    // `tee` writes what it reads to each file argument.
+    const name = call?.args[0] ? basenameForLookup(wordToLit(call.args[0]) ?? "") : "";
+    if (call && name === "tee") {
+      for (const w of call.args.slice(1)) {
+        give(w, feed ?? { source: "redirect", script: DYNAMIC });
+      }
+    }
+  };
+
+  scan(ast);
   return out.sort((a, b) => a.shellCall.pos.offset - b.shellCall.pos.offset);
+}
+
+/** `exec` with redirects and no command: it changes this shell's descriptors. */
+function isBareExec(call: CallExprNode): boolean {
+  const first = call.args[0];
+  return (
+    call.args.length === 1 &&
+    first !== undefined &&
+    basenameForLookup(wordToLit(first) ?? "") === "exec"
+  );
 }
 
 /** `findStdinScripts` plus `innerAst` for every literal script that parses,

@@ -15,7 +15,12 @@ import {
   wordToLit,
 } from "../flags.js";
 import type { CallExprNode, Word } from "../types.js";
-import { lookupWrapper, type WrapperSchema } from "./registry.js";
+import {
+  lookupOpaqueArgs,
+  lookupWrapper,
+  type OpaqueArgs,
+  type WrapperSchema,
+} from "./registry.js";
 import type { UnwrappedCall } from "./types.js";
 
 /** Readonly wrapper input exposed to a per-call custom resolver. `args`
@@ -51,6 +56,38 @@ function isAssignment(lit: string): boolean {
   return /^[A-Za-z_][A-Za-z0-9_]*=/.test(lit);
 }
 
+/** True when a word is one of the options whose value is code in a language we
+ *  do not parse (`vim -c '!cmd'`, `gdb -ex 'shell cmd'`). */
+function runsOpaqueCode(call: CallExprNode, opaque: OpaqueArgs): boolean {
+  for (const w of call.args.slice(1)) {
+    const lit = wordToLit(w);
+    if (lit === null) continue;
+    if (lit === "--") return false;
+    if (opaque.flags.has(lit) || opaque.flags.has(lit.split("=")[0] ?? lit))
+      return true;
+    if (opaque.plus && lit.length > 1 && lit.startsWith("+")) return true;
+  }
+  return false;
+}
+
+/** The source text to parse for a `wrapped-script` layer. Usually `u.script`;
+ *  for `env -S STR a b` the words after STR are appended to the split argv
+ *  (`env -S bash -c 'rm x'` runs `bash -c 'rm x'`), so they are quoted onto it. */
+export function scriptToParse(
+  u: Extract<UnwrappedCall, { kind: "wrapped-script" }>
+): string {
+  if (
+    !lookupWrapper(basenameForLookup(u.wrapper))?.splitString ||
+    u.args.length === 0
+  ) {
+    return u.script;
+  }
+  const words = u.args.map((a) =>
+    a === DYNAMIC ? '"$_"' : `'${a.replaceAll("'", "'\\''")}'`
+  );
+  return `${u.script} ${words.join(" ")}`;
+}
+
 /** Unwrap a CallExpr. Sync; never parses the inner script for
  *  `wrapped-script` results. Use `unwrapCallParsed` if you need
  *  `innerAst`.
@@ -75,6 +112,18 @@ export function unwrapCall(
       reason: "dynamic-command",
       flags: [],
       args: rest.map((w) => wordToLit(w) ?? DYNAMIC),
+      raw: call,
+    };
+  }
+
+  const opaque = lookupOpaqueArgs(basenameForLookup(resolved.cmd));
+  if (opaque && runsOpaqueCode(call, opaque)) {
+    return {
+      kind: "wrapped-opaque",
+      wrapper: resolved.cmd,
+      reason: "dynamic-script",
+      flags: resolved.flags,
+      args: resolved.args,
       raw: call,
     };
   }
