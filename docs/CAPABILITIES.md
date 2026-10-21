@@ -184,6 +184,8 @@ per-call `wrapperResolver`. For `sudo rm`, the inner `rm` is `plain` — the cha
 
 ## 6. Wrapper coverage
 
+**Lookup is by basename** (since 0.9.0-beta.0): `/usr/bin/sudo rm`, `/bin/bash -c "…"` and `./env rm` unwrap exactly like `sudo rm`, `bash -c "…"` and `env rm`, through `unwrapCall`, `unwrapCallParsed`, `unwrapDeep` and `unwrapDeepParsed`. The path stays as written in `wrapper` / `cmd`; only the registry lookup normalizes it.
+
 All 23 recognized wrappers fall into three categories. `isShellInterpreter(name)` returns true for wrappers that carry
 a **script payload** (a `-c`-style flag or positional script args). It returns false for everything else — including
 privilege escalators and command-introducers. Basename-normalized: `isShellInterpreter("/usr/bin/bash") === true`.

@@ -4,6 +4,7 @@
 // inner script for `wrapped-script` results.
 
 import {
+  basenameForLookup,
   DYNAMIC,
   type ResolvedArg,
   type ResolvedCall,
@@ -62,7 +63,7 @@ export function unwrapCall(
   const resolved = resolveFlags(call, opts);
   if (!resolved) return null;
 
-  const schema = WRAPPERS[resolved.cmd];
+  const schema = WRAPPERS[basenameForLookup(resolved.cmd)];
   if (!schema) {
     const resolution = opts?.wrapperResolver?.({
       cmd: resolved.cmd,

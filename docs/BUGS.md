@@ -77,6 +77,7 @@ Verified shapes (test fixtures in `tests/global-flags.test.ts`):
 2. **Tool name match is exact** — `git` looks up the table; `/usr/bin/git` does not. Consumers using full paths should normalize first.
 3. ~~**`xargs cmd args…` boundary not detected**~~ — **FIXED in v0.8.1-beta.1.** `xargs` is a wrapper: `unwrapCall` / `unwrapDeep` return the inner call (`xargs -0 -I{} rm {}` gives `rm`). `find -exec` clauses come from `findExecCalls`.
 4. **Dynamic values are silently consumed**, not exposed in a separate `flagValues` map. `git -C "$DIR" worktree add` produces `flags: ["-C"], args: ["worktree", "add"]`. Tracking flag-value pairs (literal or DYNAMIC) is deferred to v0.5.0.
+5. ~~**Wrapper lookup was by the full literal**~~ — **FIXED in v0.9.0-beta.0.** `/usr/bin/sudo rm -rf /`, `/bin/bash -c "rm -rf /"`, `/usr/bin/xargs rm` and `./env rm` came back `plain` while `sudo /usr/bin/env rm` unwrapped, a silent bypass of every rule that reads the unwrapped command. `WRAPPERS` is now looked up by basename, the same normalization as `isShellInterpreter` and `GLOBAL_VALUE_FLAGS`.
 
 ### Original design space (preserved for context)
 

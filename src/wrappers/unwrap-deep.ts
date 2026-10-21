@@ -9,6 +9,7 @@
 //
 // Closes BUG-008 (deferred from v0.5.0, v0.6.0; shipped v0.7.0).
 
+import { basenameForLookup } from "../flags.js";
 import type { CallExprNode } from "../types.js";
 import { WRAPPERS } from "./registry.js";
 import type { UnwrappedCall } from "./types.js";
@@ -44,7 +45,7 @@ export function unwrapDeep(call: CallExprNode, opts?: UnwrapOptions): UnwrappedC
     // result is redundant with the parent's `cmd`, so it is suppressed.
     if (u.kind === "wrapped") {
       current = u.innerRaw;
-      suppressPlain = WRAPPERS[u.cmd] === undefined;
+      suppressPlain = WRAPPERS[basenameForLookup(u.cmd)] === undefined;
     } else {
       current = undefined;
     }

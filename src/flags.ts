@@ -547,7 +547,7 @@ const EMPTY_VALUE_FLAGS: ReadonlySet<string> = new Set();
  *  `./bin/docker` → `docker`, `git` → `git`. Used only for the
  *  GLOBAL_VALUE_FLAGS / opts.globalFlags lookup — the original literal
  *  is preserved on ResolvedCall.cmd. */
-function basenameForLookup(s: string): string {
+export function basenameForLookup(s: string): string {
   const slash = s.lastIndexOf("/");
   return slash === -1 ? s : s.slice(slash + 1);
 }
