@@ -184,7 +184,7 @@ per-call `wrapperResolver`. For `sudo rm`, the inner `rm` is `plain` — the cha
 
 ## 6. Wrapper coverage
 
-All 22 recognized wrappers fall into three categories. `isShellInterpreter(name)` returns true for wrappers that carry
+All 23 recognized wrappers fall into three categories. `isShellInterpreter(name)` returns true for wrappers that carry
 a **script payload** (a `-c`-style flag or positional script args). It returns false for everything else — including
 privilege escalators and command-introducers. Basename-normalized: `isShellInterpreter("/usr/bin/bash") === true`.
 
@@ -192,7 +192,7 @@ privilege escalators and command-introducers. Basename-normalized: `isShellInter
 |---|---|---|
 | Privilege escalators | `sudo`, `doas`, `run0`, `pkexec`, `gosu`, `setpriv` | `false` |
 | Shell interpreters | `bash`, `sh`, `zsh`, `dash`, `ash`, `ksh`, `mksh`, `eval`, `su`, `runuser` | `true` |
-| Command-introducers | `env`, `timeout`, `nice`, `nohup`, `command`, `exec` | `false` |
+| Command-introducers | `env`, `timeout`, `nice`, `nohup`, `command`, `exec`, `xargs` | `false` |
 
 Notes on the table:
 
@@ -202,15 +202,21 @@ Notes on the table:
 - `env`, `timeout`, `nice`, `nohup` are command-introducers (added v0.8.0), `command` since v0.8.1-beta.0: they prefix another
   command but do not interpret a script.
 
-**Not built in:**
+- `xargs [opts] cmd args` (added v0.8.1-beta.1) is a command-introducer: the inner command is the first word after
+  xargs's own options (value-taking options are skipped; see the registry for the list). `xargs` with no command runs
+  `echo` and stays `plain`. `{}` and other replacement strings stay in the inner `args`.
+- `env -S STR` / `-iS STR` / `-STR` / `--split-string[=]STR` (added v0.8.1-beta.1) is a `wrapped-script` whose `script`
+  is STR, so `unwrapDeepParsed` reaches the command inside. Arguments after STR are appended to that argv; they are
+  returned in `args`, unlike `bash -c` where they become `$0`. `env` stays out of `isShellInterpreter`: a dynamic
+  `env -S "$X"` is `wrapped-opaque` with reason `dynamic-script`; check the reason, not only the predicate.
 
-- `find -exec … \;` inner-command boundaries — a consumer resolver can select where a command starts, but the
-  synthetic inner call contains the entire remaining suffix (`rawArgs.slice(innerArgIndex)`), including the terminator
-  and anything after it. Consumers must inspect the AST to isolate even one bounded `-exec`; plural command extraction
-  also remains consumer-owned traversal.
-- `xargs` inner-command boundaries — consumers can resolve the boundary per call after applying their own xargs option
-  grammar. (`xargs` IS in `GLOBAL_VALUE_FLAGS` for its own flags; command-boundary semantics are not built in.)
-- `env -S` / `--split-string` — the string passed to `env -S` is not parsed as an argv.
+**`find -exec` is not a wrapper — use `findExecCalls`** (added v0.8.1-beta.1). One `find` holds any number of
+`-exec`, `-execdir`, `-ok`, `-okdir` clauses, so a single `wrapped` result would hide all but one.
+`findExecCalls(callOrUnwrapped)` returns one `{ primary, terminator, call }` per clause in source order; `call` is a
+synthetic CallExpr of the words up to the `;` / `+` terminator (`+` only counts straight after `{}`; `terminator` is
+`null` when missing). Feed `call` to `resolveFlags`, `unwrapCall` or `unwrapDeep` (`find . -exec sudo rm {} \;`). For
+`sudo find …` unwrap first and pass the result (or the last `unwrapDeep` layer); a raw `sudo find` CallExpr yields `[]`.
+A word spelled `-exec` that is really another primary's argument is reported as a clause (over-approximation).
 
 ---
 

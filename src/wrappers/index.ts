@@ -7,6 +7,11 @@
 // `./wrappers` directly is an internal convention only).
 
 export { isShellInterpreter } from "./classify.js";
+export {
+  type FindExecClause,
+  type FindExecPrimary,
+  findExecCalls,
+} from "./find-exec.js";
 export type { UnwrappedCall } from "./types.js";
 export {
   type CustomWrapperResolution,

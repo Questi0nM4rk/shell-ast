@@ -35,6 +35,11 @@ export interface WrapperSchema {
    *  inner command — `env FOO=bar cmd`. (`env` puts its temp-env
    *  assignments in argv, not in the shell-level CallExpr.assigns.) */
   assignmentPrefix?: boolean;
+  /** env's `-S` / `--split-string STR`: STR is split into a command and
+   *  its arguments, so it is surfaced as a `wrapped-script` like `-c`.
+   *  Arguments after STR are appended to that argv; they are returned in
+   *  `args` of the `wrapped-script` result. */
+  splitString?: boolean;
   /** Short-flag letters that turn the call into a lookup instead of an
    *  execution: `command -v rm` prints where `rm` is and runs nothing.
    *  A flag cluster containing any of these letters (`-v`, `-V`, `-pv`)
@@ -154,6 +159,7 @@ export const WRAPPERS: Readonly<Record<string, WrapperSchema>> = {
     flagsWithArg: new Set(["-u", "--unset", "-C", "--chdir"]),
     longEq: true,
     assignmentPrefix: true,
+    splitString: true,
   },
   timeout: {
     flagsWithArg: new Set(["-s", "--signal", "-k", "--kill-after"]),
@@ -167,6 +173,34 @@ export const WRAPPERS: Readonly<Record<string, WrapperSchema>> = {
   nohup: {
     flagsWithArg: new Set(),
     longEq: false,
+  },
+  //   xargs [opts] cmd args              - runs cmd with stdin items appended.
+  //     Value-taking options (GNU xargs; -J/-R/-S are BSD): the inner command
+  //     is the first non-option word. Optional-argument forms (-e, -i, -l,
+  //     --eof, --replace) take their value glued, so a single token. With no
+  //     command xargs runs echo; that stays `plain`.
+  xargs: {
+    flagsWithArg: new Set([
+      "-a",
+      "-d",
+      "-E",
+      "-I",
+      "-L",
+      "-n",
+      "-P",
+      "-s",
+      "-J",
+      "-R",
+      "-S",
+      "--arg-file",
+      "--delimiter",
+      "--max-args",
+      "--max-lines",
+      "--max-chars",
+      "--max-procs",
+      "--process-slot-var",
+    ]),
+    longEq: true,
   },
   //   command [-p] cmd args - run cmd, skipping shell functions and aliases.
   command: {

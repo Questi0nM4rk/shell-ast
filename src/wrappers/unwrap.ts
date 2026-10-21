@@ -11,7 +11,7 @@ import {
   resolveFlags,
   wordToLit,
 } from "../flags.js";
-import type { CallExprNode } from "../types.js";
+import type { CallExprNode, Word } from "../types.js";
 import { WRAPPERS, type WrapperSchema } from "./registry.js";
 import type { UnwrappedCall } from "./types.js";
 
@@ -89,30 +89,29 @@ export function unwrapCall(
     const lit = wordToLit(arg);
     if (lit === null) break; // dynamic — stop walking
 
-    // commandFlag (-c) — extract the script string.
-    if (schema.commandFlag && lit === schema.commandFlag) {
-      const next = rawArgs[i + 1];
-      const script = next ? wordToLit(next) : null;
-      if (script === null) {
+    // commandFlag (-c) or env's split-string flag — extract the script string.
+    const sf = scriptFlagAt(schema, lit, rawArgs, i);
+    if (sf) {
+      if (sf.script === null || sf.script === undefined) {
         // bash -c with no value or dynamic value → opaque
         return {
           kind: "wrapped-opaque",
           wrapper: resolved.cmd,
-          reason: next === undefined ? "missing-script" : "dynamic-script",
+          reason: sf.script === undefined ? "missing-script" : "dynamic-script",
           flags: resolved.flags,
           args: resolved.args,
           raw: call,
         };
       }
       const trailingArgs: ResolvedArg[] = [];
-      for (const w of rawArgs.slice(i + 2)) {
+      for (const w of rawArgs.slice(sf.next)) {
         const t = wordToLit(w);
         trailingArgs.push(t === null ? DYNAMIC : t);
       }
       return {
         kind: "wrapped-script",
         wrapper: resolved.cmd,
-        script,
+        script: sf.script,
         flags: resolved.flags,
         args: trailingArgs,
         raw: call,
@@ -197,6 +196,31 @@ export function unwrapCall(
     innerRaw: syntheticCall,
     raw: call,
   };
+}
+
+/** Match a script-carrying flag at rawArgs[i]: `-c SCRIPT` (commandFlag), or
+ *  env's `-S STR`, `-iS STR`, `-STR`, `--split-string STR`, `--split-string=STR`.
+ *  `script` is the string, null when dynamic, undefined when the flag has no
+ *  value; `next` is the index of the first argument after the script. */
+function scriptFlagAt(
+  schema: WrapperSchema,
+  lit: string,
+  rawArgs: readonly Word[],
+  i: number
+): { script: string | null | undefined; next: number } | undefined {
+  const valueAfter = () => {
+    const w = rawArgs[i + 1];
+    return { script: w ? wordToLit(w) : undefined, next: i + 2 };
+  };
+  if (schema.commandFlag && lit === schema.commandFlag) return valueAfter();
+  if (!schema.splitString) return undefined;
+  if (lit === "--split-string" || /^-[i0v]*S$/.test(lit)) return valueAfter();
+  if (lit.startsWith("--split-string=")) {
+    return { script: lit.slice("--split-string=".length), next: i + 1 };
+  }
+  const glued = /^-[i0v]*S(.+)$/s.exec(lit);
+  if (glued) return { script: glued[1], next: i + 1 };
+  return undefined;
 }
 
 function plain(resolved: ResolvedCall): UnwrappedCall {

@@ -16,8 +16,8 @@ import {
 
 describe("GLOBAL_VALUE_FLAGS", () => {
   test("is exported with the built-in tools", () => {
-    expect(GLOBAL_VALUE_FLAGS["git"]?.has("-C")).toBe(true);
-    expect(GLOBAL_VALUE_FLAGS["terraform"]?.has("-chdir")).toBe(true);
+    expect(GLOBAL_VALUE_FLAGS.git?.has("-C")).toBe(true);
+    expect(GLOBAL_VALUE_FLAGS.terraform?.has("-chdir")).toBe(true);
   });
 });
 

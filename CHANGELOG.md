@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Features
 
+- **wrappers:** `xargs [opts] cmd` is a wrapper, so `find | xargs -0 -I{} rm {}` unwraps to `rm`; `env -S STR` / `--split-string` unwraps as a `wrapped-script`
+- **wrappers:** `findExecCalls` returns every `-exec` / `-execdir` / `-ok` / `-okdir` clause of a `find` call as a synthetic CallExpr, for `resolveFlags` / `unwrapDeep`
 - **api:** Export `GLOBAL_VALUE_FLAGS` and every AST node type (`LitNode`, `BinaryCmd`, `ParamExp`, ...) from the package entry
 
 ### Bug Fixes

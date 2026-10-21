@@ -52,7 +52,14 @@ export type {
   UnwrappedCall,
 } from "./semantic.js";
 export { unwrapCall } from "./semantic.js";
-export { isShellInterpreter, unwrapDeep, unwrapDeepParsed } from "./wrappers/index.js";
+export {
+  type FindExecClause,
+  type FindExecPrimary,
+  findExecCalls,
+  isShellInterpreter,
+  unwrapDeep,
+  unwrapDeepParsed,
+} from "./wrappers/index.js";
 
 // ─── Effects API ─────────────────────────────────────────────────────────────
 

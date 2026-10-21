@@ -75,9 +75,7 @@ Verified shapes (test fixtures in `tests/global-flags.test.ts`):
 
 1. ~~**`-Cvalue` (concatenated short form) is not consumed**~~ — **FIXED in v0.8.1-beta.1.** `git -C/tmp`, `git -C$DIR` and `git -C"$X"` resolve to `-C` with `flagValues["-C"]` `["/tmp"]` / `[DYNAMIC]`; a dynamic `--git-dir=$G` likewise keeps its flag. Before, `-C$DIR` became a DYNAMIC positional and the subcommand slid to `args[1]` (a silent bypass of subcommand rules).
 2. **Tool name match is exact** — `git` looks up the table; `/usr/bin/git` does not. Consumers using full paths should normalize first.
-3. **`xargs cmd args…` boundary not detected** — `resolveFlags` consumes `-I {} -n 1` correctly, but does not
-   know that the rest of the line is xargs's command-to-run, so `-rf` gets expanded as combined short flags.
-   Consumers needing inner-cmd-as-a-unit should locate the first non-flag arg and slice from there.
+3. ~~**`xargs cmd args…` boundary not detected**~~ — **FIXED in v0.8.1-beta.1.** `xargs` is a wrapper: `unwrapCall` / `unwrapDeep` return the inner call (`xargs -0 -I{} rm {}` gives `rm`). `find -exec` clauses come from `findExecCalls`.
 4. **Dynamic values are silently consumed**, not exposed in a separate `flagValues` map. `git -C "$DIR" worktree add` produces `flags: ["-C"], args: ["worktree", "add"]`. Tracking flag-value pairs (literal or DYNAMIC) is deferred to v0.5.0.
 
 ### Original design space (preserved for context)
