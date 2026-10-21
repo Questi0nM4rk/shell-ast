@@ -299,3 +299,122 @@ describe("source and . run a script", () => {
     expect(await stdin("echo x | source /tmp/x.sh")).toEqual([]);
   });
 });
+
+/** The script the chain ends in, or the reason it is opaque. */
+async function scriptOf(src: string): Promise<string | null> {
+  const chain = await unwrapDeepParsed(await first(src), parse);
+  const u = chain.find((l) => l.kind === "wrapped-script");
+  return u?.kind === "wrapped-script" ? u.script : null;
+}
+
+describe("wrapper schemas hand the script to the unwrapper", () => {
+  const rm = "rm -rf /x";
+
+  for (const src of [
+    "sudo -s 'rm -rf /x'",
+    "sudo --shell 'rm -rf /x'",
+    "sudo --login 'rm -rf /x'",
+    "sudo -i 'rm -rf /x'",
+    "sudo -Es 'rm -rf /x'",
+    "sudo -u root -s 'rm -rf /x'",
+    "sudo -s rm -rf /x",
+    "runuser -l root -c 'rm -rf /x'",
+    "runuser -m root -c 'rm -rf /x'",
+    "runuser -u root -c 'rm -rf /x'",
+    "runuser --user=root -c 'rm -rf /x'",
+    "bash -o pipefail -c 'rm -rf /x'",
+    "bash -e -o pipefail -c 'rm -rf /x'",
+    "bash -eo pipefail -c 'rm -rf /x'",
+    "bash -o errexit -c 'rm -rf /x'",
+    "sh -o noclobber -c 'rm -rf /x'",
+    "zsh -o sh_word_split -c 'rm -rf /x'",
+    "ksh -o vi -c 'rm -rf /x'",
+    "bash -O extglob -c 'rm -rf /x'",
+    "bash +o histexpand -c 'rm -rf /x'",
+    "bash +x -c 'rm -rf /x'",
+    "sudo -E bash -o pipefail -c 'rm -rf /x'",
+    "nohup bash -o pipefail -c 'rm -rf /x'",
+    "bash --rcfile /tmp/x -c 'rm -rf /x'",
+    "bash --init-file /tmp/x -c 'rm -rf /x'",
+    "sh -c -- 'rm -rf /x'",
+    "bash -c -- 'rm -rf /x'",
+    "script -c 'rm -rf /x' /dev/null",
+    "script --command 'rm -rf /x' /dev/null",
+    "script -q -f -c 'rm -rf /x' /dev/null",
+  ]) {
+    test(`${src} gives the script`, async () => {
+      expect(await scriptOf(src)).toBe(rm);
+    });
+  }
+
+  test("no false shell mode: sudo -uisaac rm stays a plain wrapped rm", async () => {
+    const u = unwrapCall(await first("sudo -uisaac rm -rf /x"));
+    expect(u?.kind).toBe("wrapped");
+    if (u?.kind === "wrapped") expect(u.cmd).toBe("rm");
+  });
+
+  test("sudo -s alone, script file arguments and runuser -u stay as before", async () => {
+    expect(unwrapCall(await first("sudo -s"))?.kind).toBe("plain");
+    expect(unwrapCall(await first("script out.txt"))?.kind).toBe("plain");
+    const u = unwrapCall(await first("runuser -u root -- rm -rf /x"));
+    expect(u?.kind).toBe("wrapped");
+    if (u?.kind === "wrapped") expect(u.cmd).toBe("rm");
+  });
+
+  test("bash -o pipefail script.sh runs a file, not a script", async () => {
+    const u = unwrapCall(await first("bash -o pipefail ./run.sh"));
+    expect(u?.kind).toBe("wrapped");
+    if (u?.kind === "wrapped") expect(u.cmd).toBe("./run.sh");
+  });
+});
+
+describe("xargs replacement string makes the script dynamic", () => {
+  for (const src of [
+    "echo 'rm -rf /' | xargs -I{} sh -c '{}'",
+    "echo 'rm -rf /' | xargs -I{} bash -c '{}'",
+    "echo 'rm -rf /' | xargs -0 -I{} bash -c {}",
+    "echo 'rm -rf /' | xargs -I % sh -c '%'",
+    "echo 'rm -rf /' | xargs -i sh -c '{}'",
+    "echo 'rm -rf /' | xargs --replace sh -c '{}'",
+    "echo 'rm -rf /' | xargs -0I{} sudo sh -c '{}'",
+  ]) {
+    test(src, async () => {
+      const call = findCalls(await parse(src)).find(
+        (c) => resolveFlags(c)?.cmd === "xargs"
+      ) as NonNullable<Awaited<ReturnType<typeof first>>>;
+      const chain = await unwrapDeepParsed(call, parse);
+      const last = chain[chain.length - 1];
+      expect(last?.kind).toBe("wrapped-opaque");
+      if (last?.kind === "wrapped-opaque") expect(last.reason).toBe("dynamic-script");
+    });
+  }
+
+  test("a placeholder in the command name is a dynamic command", async () => {
+    const u = unwrapCall(await first("xargs -I{} {} arg"));
+    expect(u?.kind).toBe("wrapped-opaque");
+  });
+
+  test("a plain inner command keeps {} in its args", async () => {
+    const u = unwrapCall(await first("xargs -I{} rm {}"));
+    expect(u?.kind).toBe("wrapped");
+    if (u?.kind === "wrapped") expect(u.args).toEqual(["{}"]);
+  });
+
+  test("without a replacement string, sh -c 'x' is a literal script", async () => {
+    expect(await scriptOf("xargs sh -c 'rm -rf /x'")).toBe("rm -rf /x");
+  });
+});
+
+describe("busybox applets are inner commands", () => {
+  test("busybox sh -c and busybox rm", async () => {
+    expect(await scriptOf("busybox sh -c 'rm -rf /'")).toBe("rm -rf /");
+    const u = unwrapCall(await first("busybox rm -rf /"));
+    expect(u?.kind).toBe("wrapped");
+    if (u?.kind === "wrapped") expect(u.cmd).toBe("rm");
+  });
+
+  test("busybox --list and busybox alone run nothing", async () => {
+    expect(unwrapCall(await first("busybox --list"))?.kind).toBe("plain");
+    expect(unwrapCall(await first("busybox"))?.kind).toBe("plain");
+  });
+});

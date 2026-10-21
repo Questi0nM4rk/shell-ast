@@ -24,7 +24,8 @@ describe("script glued to -c in one word", () => {
 
 describe("cluster ending in a value flag", () => {
   testCmd("sudo -Eu root rm -rf /", { wrapper: "sudo", cmd: "rm" });
-  testCmd("sudo -iu root rm -rf /", { wrapper: "sudo", cmd: "rm" });
+  // -i runs the words through a login shell, so they are a script, not a command.
+  testCmd("sudo -iu root rm -rf /", { wrapper: "sudo", script: "rm -rf /" });
   testCmd("sudo -uroot rm -rf /", { wrapper: "sudo", cmd: "rm" });
   testCmd("doas -nu root rm -rf /", { wrapper: "doas", cmd: "rm" });
   testCmd("env -iC /tmp rm -rf /", { wrapper: "env", cmd: "rm" });

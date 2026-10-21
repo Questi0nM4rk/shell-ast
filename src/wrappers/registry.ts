@@ -69,12 +69,26 @@ export interface WrapperSchema {
    *  shell (`source FILE`, `. FILE`). Makes it a shell interpreter for
    *  `isShellInterpreter`, though no `-c` flag carries the script. */
   scriptFile?: boolean;
+  /** Flags that make the words after the options a script for a shell, as
+   *  `sudo -s CMD` / `-i CMD` / `--shell` / `--login` do. Matched as whole
+   *  words, or as letters of a short cluster before any value-taking letter. */
+  shellFlags?: ReadonlySet<string>;
+  /** Flags whose value stands in for the leading positional, so it is not
+   *  skipped again (`runuser -u root cmd` against `runuser -l root -c …`). */
+  userFlags?: ReadonlySet<string>;
+  /** A word like `+x` / `+e` is a flag, not the inner command (shells). */
+  plusFlags?: boolean;
+  /** xargs: `-I R`, `-iR`, `--replace[=R]` name a replacement string; inner
+   *  words holding it are filled from stdin, so they are not literals. */
+  replaceString?: boolean;
 }
 
 const SHELL_SCHEMA: WrapperSchema = {
-  flagsWithArg: new Set(),
+  // Options that take a value, so it is not mistaken for the script or the file.
+  flagsWithArg: new Set(["-o", "+o", "-O", "+O", "--rcfile", "--init-file"]),
   longEq: false,
   commandFlag: "-c",
+  plusFlags: true,
 };
 
 /** Recognized wrappers. Lookup is exact-match on the resolved command
@@ -107,6 +121,8 @@ export const WRAPPERS: Readonly<Record<string, WrapperSchema>> = {
       "--other-user",
     ]),
     longEq: true,
+    // The shell gets the words as `-c`, so they are a script.
+    shellFlags: new Set(["-s", "-i", "--shell", "--login"]),
   },
   doas: {
     flagsWithArg: new Set(["-u", "-C"]),
@@ -139,6 +155,9 @@ export const WRAPPERS: Readonly<Record<string, WrapperSchema>> = {
     longEq: true,
     commandFlag: "-c",
     commandFlagGlued: true,
+    // `runuser -l root -c …` names the user as a positional, `-u root` as a flag.
+    leadingPositionals: 1,
+    userFlags: new Set(["-u", "--user"]),
   },
   setpriv: {
     flagsWithArg: new Set([
@@ -235,6 +254,7 @@ export const WRAPPERS: Readonly<Record<string, WrapperSchema>> = {
     ]),
     longEq: true,
     gluedValueChars: "eil",
+    replaceString: true,
   },
   //   command [-p] cmd args - run cmd, skipping shell functions and aliases.
   command: {
@@ -272,6 +292,38 @@ export const WRAPPERS: Readonly<Record<string, WrapperSchema>> = {
     commandFlagGlued: true,
     commandLongFlag: "--command",
     leadingPositionals: 1,
+  },
+  //   script [opts] [FILE] (util-linux): -c / --command runs CMD in a pty. The
+  //   FILE is a typescript log, so with no -c nothing is wrapped.
+  script: {
+    flagsWithArg: new Set([
+      "-E",
+      "-I",
+      "-O",
+      "-B",
+      "-T",
+      "-m",
+      "-o",
+      "--echo",
+      "--log-in",
+      "--log-out",
+      "--log-io",
+      "--log-timing",
+      "--logging-format",
+      "--output-limit",
+    ]),
+    longEq: true,
+    commandFlag: "-c",
+    commandFlagGlued: true,
+    commandLongFlag: "--command",
+    leadingPositionals: 1,
+  },
+  //   busybox APPLET args runs the applet (`busybox rm -rf /`, `busybox sh -c …`),
+  //   so the applet is the inner command. --list and --install run nothing.
+  busybox: {
+    flagsWithArg: new Set(),
+    longEq: false,
+    lookupFlags: new Set(["--list", "--list-full", "--install"]),
   },
   //   chroot [opts] NEWROOT [CMD]; no CMD runs "$SHELL -i" and stays plain.
   chroot: {

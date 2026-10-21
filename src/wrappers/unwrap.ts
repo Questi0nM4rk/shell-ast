@@ -98,6 +98,7 @@ export function unwrapCall(
   // Standard flag-walker.
   const rawArgs = call.args.slice(1);
   let leadingRemaining = schema.leadingPositionals ?? 0;
+  let shellMode = false;
   const lookupChars = schema.lookupFlagChars;
   let i = 0;
   while (i < rawArgs.length) {
@@ -127,7 +128,13 @@ export function unwrapCall(
     if (long && lit.startsWith(`${long}=`)) {
       return scriptResult(resolved, call, rawArgs, lit.slice(long.length + 1), i + 1);
     }
+    if (schema.shellFlags?.has(lit) && lit.startsWith("--")) {
+      shellMode = true;
+      i++;
+      continue;
+    }
     if (schema.longEq && lit.startsWith("--") && lit.includes("=")) {
+      if (schema.userFlags?.has(lit.slice(0, lit.indexOf("=")))) leadingRemaining = 0;
       i++;
       continue;
     }
@@ -138,14 +145,17 @@ export function unwrapCall(
       return scriptResult(resolved, call, rawArgs, cluster.script, cluster.next);
     }
     if (cluster) {
+      if (cluster.shell) shellMode = true;
+      if (cluster.user) leadingRemaining = 0;
       i = cluster.next;
       continue;
     }
     if (schema.flagsWithArg.has(lit)) {
+      if (schema.userFlags?.has(lit)) leadingRemaining = 0;
       i += 2;
       continue;
     }
-    if (lit.startsWith("-")) {
+    if (lit.startsWith("-") || (schema.plusFlags && /^\+[A-Za-z]+$/.test(lit))) {
       i++;
       continue;
     }
@@ -176,9 +186,13 @@ export function unwrapCall(
   }
 
   // `watch`, `sg`: the rest is a script for sh, not a command.
-  if (schema.scriptFromRest) return restScript(resolved, call, rawArgs, i, schema);
+  if (schema.scriptFromRest || shellMode) {
+    return restScript(resolved, call, rawArgs, i, schema.scriptFromRest ?? "concat");
+  }
 
-  const innerArgs = rawArgs.slice(i);
+  const innerArgs = schema.replaceString
+    ? fillReplacement(rawArgs.slice(i), replacementOf(rawArgs.slice(0, i)))
+    : rawArgs.slice(i);
   const firstInner = innerArgs[0];
   const lastInner = innerArgs[innerArgs.length - 1];
   if (!firstInner || !lastInner) return null;
@@ -210,6 +224,77 @@ export function unwrapCall(
     flagValues: innerResolved.flagValues,
     innerRaw: syntheticCall,
     raw: call,
+  };
+}
+
+/** The replacement string xargs's own options name (`-I{}`, `-I %`, `-i`,
+ *  `--replace=X`), or undefined. The last one wins, as in xargs. */
+function replacementOf(own: readonly Word[]): string | undefined {
+  let found: string | undefined;
+  for (let k = 0; k < own.length; k++) {
+    const lit = own[k] ? wordToLit(own[k] as Word) : null;
+    if (lit === null) continue;
+    if (lit === "--replace") found = "{}";
+    else if (lit.startsWith("--replace=")) found = lit.slice("--replace=".length);
+    else if (/^-[^-]/.test(lit)) {
+      for (let c = 1; c < lit.length; c++) {
+        const ch = lit.charAt(c);
+        const rest = lit.slice(c + 1);
+        if (ch === "I" || ch === "J") {
+          const next = own[k + 1];
+          found =
+            rest !== "" ? rest : next ? (wordToLit(next) ?? undefined) : undefined;
+          if (rest === "") k++;
+          break;
+        }
+        if (ch === "i") {
+          found = rest === "" ? "{}" : rest;
+          break;
+        }
+        if ("adELnPsRSel".includes(ch)) {
+          if (rest === "" && "adELnPsRS".includes(ch)) k++;
+          break;
+        }
+      }
+    }
+  }
+  return found === "" ? undefined : found;
+}
+
+/** xargs fills the replacement string in from stdin, so an inner word holding
+ *  it is not a literal. Replaced only when it sits where it can run: in the
+ *  command name, or in the words of an inner wrapper (`sh -c '{}'`, `sudo …`).
+ *  A plain command keeps `{}` as a literal arg (`xargs -I{} rm {}`). */
+function fillReplacement(inner: readonly Word[], repl: string | undefined): Word[] {
+  if (repl === undefined) return [...inner];
+  const holds = (w: Word) => wordToLit(w)?.includes(repl) === true;
+  const head = inner[0];
+  const headLit = head ? wordToLit(head) : null;
+  const wrapper =
+    headLit !== null && lookupWrapper(basenameForLookup(headLit)) !== undefined;
+  return inner.map((w, idx) =>
+    holds(w) && (idx === 0 || wrapper) ? dynamicWord(w) : w
+  );
+}
+
+/** A word that resolves as DYNAMIC, in the place of `w`. */
+function dynamicWord(w: Word): Word {
+  return {
+    type: "Word",
+    pos: w.pos,
+    end: w.end,
+    parts: [
+      {
+        type: "CmdSubst",
+        stmts: [],
+        last: [],
+        backquotes: false,
+        tempFile: false,
+        replyVar: false,
+        pos: w.pos,
+        end: w.end,
+      },
+    ],
   };
 }
 
@@ -255,9 +340,9 @@ function restScript(
   call: CallExprNode,
   rawArgs: readonly Word[],
   from: number,
-  schema: WrapperSchema
+  mode: "concat" | "first"
 ): UnwrappedCall {
-  const take = schema.scriptFromRest === "first" ? 1 : rawArgs.length - from;
+  const take = mode === "first" ? 1 : rawArgs.length - from;
   const lits = rawArgs.slice(from, from + take).map((w) => wordToLit(w));
   const script = lits.some((l) => l === null) ? null : lits.join(" ");
   return scriptResult(resolved, call, rawArgs, script, from + take);
@@ -265,7 +350,7 @@ function restScript(
 
 type ClusterScan =
   | { kind: "script"; script: string | null | undefined; next: number }
-  | { kind: "skip"; next: number };
+  | { kind: "skip"; next: number; shell?: true; user?: true };
 
 /** Walk a short-flag word letter by letter, the way getopt does. `-c` ends
  *  the scan with a script: the next word, or the rest of this word when it is
@@ -281,6 +366,7 @@ function scanShortCluster(
   i: number
 ): ClusterScan | undefined {
   if (!/^-[^-]/.test(lit)) return undefined;
+  let shell = false;
   for (let k = 1; k < lit.length; k++) {
     const ch = lit.charAt(k);
     const flag = `-${ch}`;
@@ -289,15 +375,33 @@ function scanShortCluster(
       const glued =
         rest !== "" && (schema.commandFlagGlued || !/^[A-Za-z]*$/.test(rest));
       if (glued) return { kind: "script", script: rest, next: i + 1 };
-      const w = rawArgs[i + 1];
-      return { kind: "script", script: w ? wordToLit(w) : undefined, next: i + 2 };
+      let at = i + 1;
+      // After a shell's -c, a lone `--` ends the options: the script follows.
+      if (
+        !schema.commandFlagGlued &&
+        rawArgs[at] &&
+        wordToLit(rawArgs[at] as Word) === "--"
+      ) {
+        at++;
+      }
+      const w = rawArgs[at];
+      return { kind: "script", script: w ? wordToLit(w) : undefined, next: at + 1 };
     }
-    if (schema.gluedValueChars?.includes(ch)) return { kind: "skip", next: i + 1 };
+    if (schema.shellFlags?.has(flag)) shell = true;
+    const user = schema.userFlags?.has(flag) ? ({ user: true } as const) : {};
+    if (schema.gluedValueChars?.includes(ch)) {
+      return { kind: "skip", next: i + 1, ...(shell && { shell: true as const }) };
+    }
     if (schema.flagsWithArg.has(flag)) {
-      return { kind: "skip", next: rest === "" ? i + 2 : i + 1 };
+      return {
+        kind: "skip",
+        next: rest === "" ? i + 2 : i + 1,
+        ...(shell && { shell: true as const }),
+        ...user,
+      };
     }
   }
-  return undefined;
+  return shell ? { kind: "skip", next: i + 1, shell: true } : undefined;
 }
 
 /** Match env's script-carrying flag at rawArgs[i]: `-S STR`, `-iS STR`, `-STR`, `--split-string STR`, `--split-string=STR`.

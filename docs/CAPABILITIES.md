@@ -173,9 +173,16 @@ should check `chain.length` on the returned array.
 ### Gaps the unwrap does not see
 
 A command the registry does not list returns `plain`: the inner command sits in `args`, with no marker that a command ran
-inside it. These are not in `WRAPPERS` yet: `busybox <applet>`, `fish -c`, and any command a consumer added of their
-own. For example, `busybox rm -rf /` gives `plain` with `cmd: "busybox"`, and `fish -c "rm -rf /"` gives `plain` with
-`args: ["rm -rf /"]`. Add one per call with `UnwrapOptions.wrapperResolver` (section 7) until it is in the registry.
+inside it. `fish -c` is not in `WRAPPERS` yet, and neither is any command a consumer added of their own. For example,
+`fish -c "rm -rf /"` gives `plain` with `args: ["rm -rf /"]`. Add one per call with `UnwrapOptions.wrapperResolver`
+(section 7) until it is in the registry.
+
+The same holds, by design, for tools that run a command given as a string in their own language or on another
+machine: `python -c`, `perl -e`, `node -e`, `ruby -e`, `awk 'BEGIN{system(...)}'`, `ssh host CMD`, `docker exec C CMD`,
+`kubectl exec POD -- CMD`, `parallel 'CMD {}'`, `npx` / `bunx` / `npm exec -- CMD`, and `make -f FILE` (the Makefile is
+never read). Per-tool semantics belong to the consumer (hook-kit), so these come back `plain` with the string in `args`.
+A consumer that must stop them checks the command name; `git -c alias.x='!rm'`, `git --exec-path` and `make -f` are
+reachable through `resolveFlags(call).flagValues`.
 
 Known gaps inside the introducers that are in the registry (section 6): `torsocks on|off|show|sh` are modes, not
 commands, so `torsocks on` reads as a wrapped command named `on`; `strace` and `unshare`/`nsenter` take only the long
@@ -221,20 +228,34 @@ per-call `wrapperResolver`. For `sudo rm`, the inner `rm` is `plain` — the cha
 
 **Lookup is by basename** (since 0.9.0-beta.0): `/usr/bin/sudo rm`, `/bin/bash -c "…"` and `./env rm` unwrap exactly like `sudo rm`, `bash -c "…"` and `env rm`, through `unwrapCall`, `unwrapCallParsed`, `unwrapDeep` and `unwrapDeepParsed`. The path stays as written in `wrapper` / `cmd`; only the registry lookup normalizes it.
 
-All 45 recognized wrappers fall into three categories. `isShellInterpreter(name)` returns true for wrappers that carry
+All 47 recognized wrappers fall into three categories. `isShellInterpreter(name)` returns true for wrappers that carry
 a **script payload** (a `-c`-style flag or positional script args). It returns false for everything else — including
 privilege escalators and command-introducers. Basename-normalized: `isShellInterpreter("/usr/bin/bash") === true`.
 
 | Category | Wrappers | `isShellInterpreter` |
 |---|---|---|
 | Privilege escalators | `sudo`, `doas`, `run0`, `pkexec`, `gosu`, `setpriv` | `false` |
-| Shell interpreters | `bash`, `sh`, `zsh`, `dash`, `ash`, `ksh`, `mksh`, `eval`, `su`, `runuser`, `flock`, `watch`, `sg`, `source`, `.` | `true` |
-| Command-introducers | `env`, `timeout`, `nice`, `nohup`, `command`, `exec`, `xargs`, `setsid`, `stdbuf`, `ionice`, `chroot`, `strace`, `ltrace`, `unshare`, `nsenter`, `systemd-run`, `chrt`, `taskset`, `time`, `firejail`, `proxychains`, `proxychains4`, `torsocks` | `false` |
+| Shell interpreters | `bash`, `sh`, `zsh`, `dash`, `ash`, `ksh`, `mksh`, `eval`, `su`, `runuser`, `flock`, `watch`, `sg`, `source`, `.`, `script` | `true` |
+| Command-introducers | `env`, `timeout`, `nice`, `nohup`, `command`, `exec`, `xargs`, `setsid`, `stdbuf`, `ionice`, `chroot`, `strace`, `ltrace`, `unshare`, `nsenter`, `systemd-run`, `chrt`, `taskset`, `time`, `firejail`, `proxychains`, `proxychains4`, `torsocks`, `busybox` | `false` |
 
 Notes on the table:
 
 - `source` and `.` run FILE in the current shell, so FILE is a script as in `bash FILE`: `source /tmp/x.sh` is `wrapped`
   with `cmd: "/tmp/x.sh"`, and `source <(…)` / `source $F` is `wrapped-opaque` (`dynamic-command`).
+- `script -c CMD` / `--command CMD` (util-linux) runs CMD through a shell, so it is `wrapped-script`; `script FILE` alone
+  wraps nothing. `busybox APPLET args` is a command-introducer: `busybox rm -rf /` is `wrapped` with `cmd: "rm"` and
+  `busybox sh -c "…"` reaches the script; `busybox --list` / `--install` stay `plain`.
+- Shell options that take a value are skipped, so `bash -o pipefail -c "…"`, `bash -O extglob -c`, `--rcfile F -c`,
+  `--init-file F -c` and `bash +x -c` give the script. After a shell's `-c`, a lone `--` ends the options (`sh -c -- "…"`).
+- `sudo -s` / `-i` / `--shell` / `--login` hand their words to a shell as a script: `sudo -s "rm -rf /x"` and
+  `sudo -i rm -rf /x` are `wrapped-script`. Real sudo backslash-escapes the words, so a single quoted string runs as one
+  command name; the script is reported as written, which over-approximates.
+- `runuser -l root -c "…"` and `-m root -c "…"` name the user as a positional (as `su` does), `runuser -u root` as a flag;
+  both give the script.
+- `xargs -I{} sh -c '{}'` (also `-i`, `--replace`, `-J`, any replacement string): the replacement string is filled from
+  stdin at run time, so an inner word holding it is `DYNAMIC` when it is the command name or an argument of an inner
+  wrapper. `sh -c '{}'` is `wrapped-opaque` (`dynamic-script`). A plain inner command keeps `{}` in its `args`
+  (`xargs -I{} rm {}`).
 - `su` and `runuser` are in the shell-interpreter row because both accept `-c "script"`.
 - `eval` is in the shell-interpreter row because its positional args are joined and re-executed as a script.
 - `exec` does not carry a script payload — it replaces the current process with its first positional arg.
