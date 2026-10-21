@@ -49,6 +49,9 @@ export type ArgFragment =
  *  consumers can iterate without special-casing. */
 export function wordToParts(w: Word): ArgFragment[] {
   if (w.parts.length === 0) return [{ kind: "literal", value: "" }];
+  // Bash brace-expands this word into several words, so it has no one value.
+  // `expandBraces` splits the static ones before the resolvers read them.
+  if (braceExpandWord(w) !== null) return [{ kind: "dynamic", sourceText: "{...}" }];
   const out: ArgFragment[] = [];
   for (const p of w.parts) {
     if (p.type === "Lit") {
@@ -310,6 +313,187 @@ export function wordToLit(w: Word): string | null {
     out += f.value;
   }
   return out;
+}
+
+// ─── Brace expansion ─────────────────────────────────────────────────────────
+
+/** One character of a word, `quoted` when a quote or backslash made it inert. */
+interface Cell {
+  ch: string;
+  quoted: boolean;
+}
+
+/** More words than this from one word is treated as dynamic, not emulated. */
+const MAX_BRACE_WORDS = 256;
+
+/** The characters of `w`, quotes removed. A part with an expansion becomes one
+ *  quoted placeholder and sets `dynamic`. */
+function wordCells(w: Word): { cells: Cell[]; dynamic: boolean } {
+  const cells: Cell[] = [];
+  let dynamic = false;
+  const quoted = (text: string) => {
+    for (const ch of text) cells.push({ ch, quoted: true });
+  };
+  for (const p of w.parts) {
+    if (p.type === "Lit") {
+      for (let i = 0; i < p.value.length; i++) {
+        const ch = p.value.charAt(i);
+        if (ch === "\\" && i + 1 < p.value.length) {
+          i++;
+          cells.push({ ch: p.value.charAt(i), quoted: true });
+        } else {
+          cells.push({ ch, quoted: false });
+        }
+      }
+    } else if (p.type === "SglQuoted") {
+      quoted(p.dollar ? unescapeAnsiC(p.value) : p.value);
+    } else {
+      const folded = p.type === "DblQuoted" ? foldDblQuoted(p.parts) : null;
+      if (folded === null) {
+        dynamic = true;
+        quoted("\0");
+      } else {
+        quoted(folded);
+      }
+    }
+  }
+  return { cells, dynamic };
+}
+
+/** The words of `{a..e}`, `{1..10..2}`, `{01..10}`; null when `inner` is not a
+ *  sequence, which bash leaves as written. */
+function sequenceWords(inner: Cell[]): Cell[][] | null {
+  if (inner.some((c) => c.quoted)) return null;
+  const text = inner.map((c) => c.ch).join("");
+  const m = /^(-?\d+|[A-Za-z])\.\.(-?\d+|[A-Za-z])(?:\.\.(-?\d+))?$/.exec(text);
+  if (!m) return null;
+  const [, from = "", to = "", inc] = m;
+  const numeric = /\d/.test(from);
+  if (numeric !== /\d/.test(to)) return null;
+  const a = numeric ? Number(from) : from.charCodeAt(0);
+  const b = numeric ? Number(to) : to.charCodeAt(0);
+  const step = Math.abs(Number(inc ?? 1)) || 1;
+  if (Math.abs(b - a) / step >= MAX_BRACE_WORDS) throw new RangeError("brace range");
+  const pad =
+    numeric && /^-?0\d/.test(from + to) ? Math.max(from.length, to.length) : 0;
+  const out: Cell[][] = [];
+  for (let v = a; a <= b ? v <= b : v >= b; v += a <= b ? step : -step) {
+    const word = numeric
+      ? String(Math.abs(v)).padStart(pad, "0")
+      : String.fromCharCode(v);
+    const signed = numeric && v < 0 ? `-${word}` : word;
+    out.push([...signed].map((ch) => ({ ch, quoted: true })));
+  }
+  return out;
+}
+
+/** Bash brace expansion of one word's cells; null when it has none. */
+function expandCells(cells: Cell[], budget: { n: number }): Cell[][] | null {
+  const isOpen = (c: Cell | undefined) => c !== undefined && !c.quoted && c.ch === "{";
+  for (let open = 0; open < cells.length; open++) {
+    if (!isOpen(cells[open])) continue;
+    let depth = 0;
+    let close = -1;
+    const commas: number[] = [];
+    for (let k = open + 1; k < cells.length; k++) {
+      const c = cells[k];
+      if (!c || c.quoted) continue;
+      if (c.ch === "{") depth++;
+      else if (c.ch === "}") {
+        if (depth === 0) {
+          close = k;
+          break;
+        }
+        depth--;
+      } else if (c.ch === "," && depth === 0) commas.push(k);
+    }
+    if (close === -1) continue;
+    let alts: Cell[][] | null;
+    if (commas.length > 0) {
+      alts = [];
+      let start = open + 1;
+      for (const end of [...commas, close]) {
+        alts.push(cells.slice(start, end));
+        start = end + 1;
+      }
+    } else {
+      alts = sequenceWords(cells.slice(open + 1, close));
+    }
+    if (!alts) continue;
+    const pre = cells.slice(0, open);
+    const post = cells.slice(close + 1);
+    const posts = expandCells(post, budget) ?? [post];
+    const out: Cell[][] = [];
+    for (const alt of alts) {
+      for (const a of expandCells(alt, budget) ?? [alt]) {
+        for (const p of posts) {
+          if (++budget.n > MAX_BRACE_WORDS) throw new RangeError("brace words");
+          out.push([...pre, ...a, ...p]);
+        }
+      }
+    }
+    return out;
+  }
+  return null;
+}
+
+/** null: the word has no brace expansion. "dynamic": it has one that needs a
+ *  runtime value or is too big to list. Otherwise the words bash makes of it,
+ *  empty ones dropped. */
+function braceExpandWord(w: Word): null | "dynamic" | Word[] {
+  if (!w.parts.some((p) => p.type === "Lit" && p.value.includes("{"))) return null;
+  const { cells, dynamic } = wordCells(w);
+  let results: Cell[][] | null;
+  try {
+    results = expandCells(cells, { n: 0 });
+  } catch {
+    return "dynamic";
+  }
+  if (results === null) return null;
+  if (dynamic) return "dynamic";
+  return results
+    .filter((r) => r.length > 0)
+    .map((r) => ({
+      type: "Word",
+      pos: w.pos,
+      end: w.end,
+      parts: [
+        {
+          type: "SglQuoted",
+          dollar: false,
+          value: r.map((c) => c.ch).join(""),
+          pos: w.pos,
+          end: w.end,
+        },
+      ],
+    }));
+}
+
+/** `call` with every statically known brace expansion written out as the words
+ *  bash runs: `{rm,-rf,x}` is `rm -rf x`, `-{r,}f` is `-rf -f`. The same call
+ *  when nothing expands; a word needing a runtime value stays one word and
+ *  resolves as DYNAMIC. */
+export function expandBraces(call: CallExprNode): CallExprNode {
+  let changed = false;
+  const args: Word[] = [];
+  for (const w of call.args) {
+    const expanded = braceExpandWord(w);
+    if (Array.isArray(expanded)) {
+      changed = true;
+      args.push(...expanded);
+    } else {
+      args.push(w);
+    }
+  }
+  return changed ? { ...call, args } : call;
+}
+
+/** The source of a word as far as it is known: literals as their value, the
+ *  rest as `$X`, `$(...)`, `{...}`. */
+export function wordSourceText(w: Word): string {
+  return wordToParts(w)
+    .map((f) => (f.kind === "literal" ? f.value : f.sourceText))
+    .join("");
 }
 
 // ─── ResolvedCall + resolveFlags ─────────────────────────────────────────────
@@ -606,9 +790,10 @@ function splitGluedValueFlag(
 }
 
 export function resolveFlags(
-  call: CallExprNode,
+  original: CallExprNode,
   opts?: ResolveFlagsOptions
 ): ResolvedCall | null {
+  const call = expandBraces(original);
   if (call.args.length === 0) return null;
 
   const firstArg = call.args[0];
@@ -708,7 +893,7 @@ export function resolveFlags(
     i++;
   }
 
-  return { cmd: firstLit, flags, flagValues, args, raw: call };
+  return { cmd: firstLit, flags, flagValues, args, raw: original };
 }
 
 // Avoid an unused-import warning for SglQuoted; it's used only in the

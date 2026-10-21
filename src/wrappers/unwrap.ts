@@ -6,10 +6,12 @@
 import {
   basenameForLookup,
   DYNAMIC,
+  expandBraces,
   type ResolvedArg,
   type ResolvedCall,
   type ResolveFlagsOptions,
   resolveFlags,
+  wordSourceText,
   wordToLit,
 } from "../flags.js";
 import type { CallExprNode, Word } from "../types.js";
@@ -55,13 +57,27 @@ function isAssignment(lit: string): boolean {
  *
  *  Returns null only for truly malformed input (CallExpr with no args
  *  at all — pure assignment-only stmts). All other shapes resolve to
- *  one of the four discriminator kinds. */
+ *  one of the four discriminator kinds. A command name that is not a
+ *  literal (`$X -c "…"`, `$(echo rm) -rf /`) is `wrapped-opaque` with
+ *  reason `dynamic-command` and the name's source text as `wrapper`. */
 export function unwrapCall(
-  call: CallExprNode,
+  original: CallExprNode,
   opts?: UnwrapOptions
 ): UnwrappedCall | null {
+  const call = expandBraces(original);
   const resolved = resolveFlags(call, opts);
-  if (!resolved) return null;
+  if (!resolved) {
+    const [first, ...rest] = call.args;
+    if (!first) return null;
+    return {
+      kind: "wrapped-opaque",
+      wrapper: wordSourceText(first),
+      reason: "dynamic-command",
+      flags: [],
+      args: rest.map((w) => wordToLit(w) ?? DYNAMIC),
+      raw: call,
+    };
+  }
 
   const schema = lookupWrapper(basenameForLookup(resolved.cmd));
   if (!schema) {

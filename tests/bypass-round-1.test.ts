@@ -1,9 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import {
+  DYNAMIC,
   findCalls,
   findCmdSubstitutions,
+  findStdinScriptsParsed,
   parse,
   resolveFlags,
+  unwrapCall,
   unwrapDeepParsed,
 } from "../src/index.js";
 
@@ -43,4 +46,130 @@ describe("walk reaches command substitutions inside expansions", () => {
       }
     });
   }
+});
+
+const first = async (src: string) => {
+  const c = findCalls(await parse(src))[0];
+  if (!c) throw new Error(`no call in ${src}`);
+  return c;
+};
+const resolved = async (src: string) => resolveFlags(await first(src));
+
+describe("brace expansion is written out", () => {
+  test("{rm,-rf,/tmp/x} runs rm -rf /tmp/x", async () => {
+    const r = await resolved("{rm,-rf,/tmp/x}");
+    expect(r?.cmd).toBe("rm");
+    expect(r?.flags).toEqual(["-r", "-f"]);
+    expect(r?.args).toEqual(["/tmp/x"]);
+  });
+
+  test("{r,}m -rf /tmp/x runs rm m -rf /tmp/x", async () => {
+    const r = await resolved("{r,}m -rf /tmp/x");
+    expect(r?.cmd).toBe("rm");
+    expect(r?.args).toEqual(["m", "/tmp/x"]);
+  });
+
+  test("rm -{r,}f /tmp/x has the flags -rf and -f", async () => {
+    const r = await resolved("rm -{r,}f /tmp/x");
+    expect(r?.flags).toContain("-f");
+    expect(r?.flags).toContain("-r");
+    expect(r?.args).toEqual(["/tmp/x"]);
+  });
+
+  test("lists, products, ranges and nesting", async () => {
+    expect((await resolved("echo {a,b}{1,2}"))?.args).toEqual(["a1", "a2", "b1", "b2"]);
+    expect((await resolved("echo {1..3} {c..a} {01..03} {5..1..2}"))?.args).toEqual([
+      "1",
+      "2",
+      "3",
+      "c",
+      "b",
+      "a",
+      "01",
+      "02",
+      "03",
+      "5",
+      "3",
+      "1",
+    ]);
+    expect((await resolved("echo a{b,c{d,e}}f"))?.args).toEqual([
+      "abf",
+      "acdf",
+      "acef",
+    ]);
+    expect((await resolved("echo {a}{b,c}"))?.args).toEqual(["{a}b", "{a}c"]);
+    expect((await resolved("echo {,a}"))?.args).toEqual(["a"]);
+  });
+
+  test("quoted, escaped, empty and single-element braces stay as written", async () => {
+    expect(
+      (await resolved("echo \"{a,b}\" \\{a,b\\} '{a,b}' {} {a} {1..a}"))?.args
+    ).toEqual(["{a,b}", "{a,b}", "{a,b}", "{}", "{a}", "{1..a}"]);
+  });
+
+  test("find -exec {} and xargs -I{} are not brace expansions", async () => {
+    expect((await resolved("find . -exec rm {} ';'"))?.args).toContain("{}");
+  });
+
+  test("a brace word with an expansion, or too many words, is DYNAMIC", async () => {
+    expect((await resolved("echo {$x,b}"))?.args).toEqual([DYNAMIC]);
+    expect((await resolved("echo {1..100000}"))?.args).toEqual([DYNAMIC]);
+    expect(await resolved("{$x,rm} -rf /")).toBeNull();
+  });
+
+  test("unwrap sees the expanded command", async () => {
+    const u = unwrapCall(await first("sudo {rm,-rf,/x}"));
+    expect(u?.kind).toBe("wrapped");
+    if (u?.kind === "wrapped") expect(u.cmd).toBe("rm");
+  });
+});
+
+describe("a command name that is not a literal is wrapped-opaque", () => {
+  for (const src of [
+    "X=sh; $X -c 'rm -rf /'",
+    "c=rm; $c -rf /",
+    "$(echo rm) -rf /",
+    "{$x,rm} -rf /",
+  ]) {
+    test(src, async () => {
+      const ast = await parse(src);
+      const call = findCalls(ast).find((c) => c.args.length > 0 && !resolveFlags(c));
+      expect(call).toBeDefined();
+      const u = unwrapCall(call as NonNullable<typeof call>);
+      expect(u?.kind).toBe("wrapped-opaque");
+      if (u?.kind === "wrapped-opaque") expect(u.reason).toBe("dynamic-command");
+      const chain = await unwrapDeepParsed(call as NonNullable<typeof call>, parse);
+      expect(chain.map((l) => l.kind)).toEqual(["wrapped-opaque"]);
+    });
+  }
+
+  test("an assignment-only statement is still null", async () => {
+    const [c] = findCalls(await parse("X=sh"));
+    expect(c === undefined || unwrapCall(c) === null).toBe(true);
+  });
+});
+
+describe("a brace-expanded shell reads stdin", () => {
+  const stdin = async (src: string) => findStdinScriptsParsed(await parse(src), parse);
+
+  test("echo | {bash,-s}", async () => {
+    const [s, ...rest] = await stdin("echo 'rm -rf /tmp/x' | {bash,-s}");
+    expect(rest).toEqual([]);
+    expect(s?.shell).toBe("bash");
+    expect(s?.script).toBe("rm -rf /tmp/x\n");
+    expect(s?.innerAst).toBeDefined();
+  });
+
+  test("{bash,-s} <<< script", async () => {
+    const [s] = await stdin("{bash,-s} <<< 'rm -rf /tmp/x'");
+    expect(s?.source).toBe("herestring");
+    expect(s?.script).toBe("rm -rf /tmp/x");
+  });
+
+  test("curl | {sh,-s} is DYNAMIC with the producer", async () => {
+    const [s] = await stdin("curl -s u | {sh,-s}");
+    expect(s?.shell).toBe("sh");
+    expect(s?.script).toBe(DYNAMIC);
+    expect(s?.producer).toBeDefined();
+  });
 });

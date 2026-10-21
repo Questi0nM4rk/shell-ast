@@ -9,6 +9,7 @@
 import {
   basenameForLookup,
   DYNAMIC,
+  expandBraces,
   resolveFlags,
   unescapeAnsiC,
   wordToLit,
@@ -121,7 +122,8 @@ function redirectText(r: Redirect): string | typeof DYNAMIC {
 
 /** What a pipe's producer writes, when it is `echo`, `printf` or `cat <<EOF`
  *  with only literal words. Anything else is DYNAMIC. */
-function producedText(call: CallExprNode, stmt: Stmt): string | typeof DYNAMIC {
+function producedText(original: CallExprNode, stmt: Stmt): string | typeof DYNAMIC {
+  const call = expandBraces(original);
   const r = resolveFlags(call);
   if (!r) return DYNAMIC;
   const lits = call.args.slice(1).map((w) => wordToLit(w));
