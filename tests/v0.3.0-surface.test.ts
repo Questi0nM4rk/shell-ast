@@ -131,6 +131,20 @@ describe("wordToParts — never null, always informative", () => {
     expect(wordToParts(cmd.args[1]!)).toEqual([{ kind: "literal", value: "hello" }]);
   });
 
+  test("a braced parameter keeps its name only when it has no operator", async () => {
+    const ast = await parse("cat ${HOME}/.netrc ${HOME:-/x}/.netrc");
+    const cmd = ast.stmts[0]?.cmd;
+    if (cmd?.type !== "CallExpr") throw new Error();
+    expect(wordToParts(cmd.args[1]!)).toEqual([
+      { kind: "dynamic", sourceText: "${HOME}" },
+      { kind: "literal", value: "/.netrc" },
+    ]);
+    expect(wordToParts(cmd.args[2]!)[0]).toEqual({
+      kind: "dynamic",
+      sourceText: "${...}",
+    });
+  });
+
   test("multi-part static folds at the wordToLit layer (BUG-004)", async () => {
     const ast = await parse(`echo "foo""bar"`);
     const cmd = ast.stmts[0]?.cmd;

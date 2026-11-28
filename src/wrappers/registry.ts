@@ -260,6 +260,14 @@ export const WRAPPERS: Readonly<Record<string, WrapperSchema>> = {
     flagsWithArg: new Set(),
     longEq: false,
   },
+  // zsh precommand modifiers and the short `repeat` loop (zshmisc(1),
+  // "Precommand Modifiers" and "Alternate Forms For Complex Commands"). zsh
+  // text is parsed as bash, where these are plain command words, so the table
+  // names them: `noglob rm -rf *`, `nocorrect rm x`, `- rm x`, `repeat 3 rm x`.
+  noglob: { flagsWithArg: new Set(), longEq: false },
+  nocorrect: { flagsWithArg: new Set(), longEq: false },
+  "-": { flagsWithArg: new Set(), longEq: false },
+  repeat: { flagsWithArg: new Set(), longEq: false, leadingPositionals: 1 },
   //   xargs [opts] cmd args              - runs cmd with stdin items appended.
   //     Value-taking options (GNU xargs; -J/-R/-S are BSD): the inner command
   //     is the first non-option word. Optional-argument forms (-e, -i, -l,

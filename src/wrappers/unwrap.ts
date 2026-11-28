@@ -291,12 +291,15 @@ export function unwrapCall(
   const fdScript =
     innerResolved !== null &&
     /^\/(?:dev|proc\/self)\/fd\/[1-9]\d*$/.test(innerResolved.cmd);
-  if (!innerResolved || fdScript) {
+  // zsh `repeat 3 { rm x }`: the words are a block that bash syntax cannot
+  // show, so `{` is never reported as the command that runs.
+  const block = innerResolved?.cmd === "{";
+  if (!innerResolved || fdScript || block) {
     // Inner is dynamic (`sudo $cmd`). Wrapper detection preserved.
     return {
       kind: "wrapped-opaque",
       wrapper: resolved.cmd,
-      reason: fdScript ? "dynamic-script" : "dynamic-command",
+      reason: fdScript || block ? "dynamic-script" : "dynamic-command",
       flags: resolved.flags,
       args: resolved.args,
       raw: call,

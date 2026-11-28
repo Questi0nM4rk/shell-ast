@@ -69,9 +69,27 @@ const EXEC_CASES: readonly (readonly [name: string, tail: string])[] = [
   ["proxychains4", "-q -f /etc/pc.conf rm -rf /"],
   ["torsocks", "-i -a 127.0.0.1 -P 9050 rm -rf /"],
   ["time", "-v -o /tmp/t --format=%e rm -rf /"],
+  // zsh precommand words, read as bash text: zshmisc(1), "Precommand
+  // Modifiers" and "Alternate Forms For Complex Commands".
+  ["noglob", "rm -rf /"],
+  ["nocorrect", "rm -rf /"],
+  ["repeat", "3 rm -rf /"],
 ];
 
 const spelled = (name: string) => (name === "time" ? "\\time" : name);
+
+test("zsh `repeat N { … }`: a block is opaque, `{` is never the command", async () => {
+  const u = unwrapCall(await first("repeat 3 { rm -rf / }"));
+  expect(u?.kind === "wrapped-opaque" && [u.wrapper, u.reason]).toEqual([
+    "repeat",
+    "dynamic-script",
+  ]);
+});
+
+test("zsh `- cmd` runs cmd", async () => {
+  const u = unwrapCall(await first("- rm -rf /"));
+  expect(u?.kind === "wrapped" && [u.wrapper, u.cmd]).toEqual(["-", "rm"]);
+});
 
 describe("introducers that run another command", () => {
   for (const [name, tail] of EXEC_CASES) {

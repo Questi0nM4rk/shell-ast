@@ -133,8 +133,23 @@ function wordPartSourceText(p: Word["parts"][number]): string {
     case "DblQuoted":
       return `"${dblQuotedSourceText(p.parts)}"`;
     case "ParamExp":
-      // biome-ignore lint/suspicious/noTemplateCurlyInString: literal "${...}" is the shell source-text representation we emit for braced ParamExp without a resolvable name
-      return p.short && p.param ? `$${p.param.value}` : "${...}";
+      if (p.short && p.param) return `$${p.param.value}`;
+      // `${NAME}` with no operator has the value of `$NAME`, so it keeps its name.
+      if (
+        p.param &&
+        p.exp === null &&
+        p.index === null &&
+        p.slice === null &&
+        p.repl === null &&
+        !p.excl &&
+        !p.length &&
+        !p.width &&
+        p.names === ""
+      ) {
+        return `\${${p.param.value}}`;
+      }
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: the literal text "${...}" stands for a braced expansion with an operator
+      return "${...}";
     case "CmdSubst":
       return p.backquotes ? "`...`" : "$(...)";
     case "ArithmExp":

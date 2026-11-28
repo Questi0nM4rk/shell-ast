@@ -173,9 +173,8 @@ should check `chain.length` on the returned array.
 ### Gaps the unwrap does not see
 
 A command the registry does not list returns `plain`: the inner command sits in `args`, with no marker that a command ran
-inside it. `fish -c` is not in `WRAPPERS` yet, and neither is any command a consumer added of their own. For example,
-`fish -c "rm -rf /"` gives `plain` with `args: ["rm -rf /"]`. Add one per call with `UnwrapOptions.wrapperResolver`
-(section 7) until it is in the registry.
+inside it. A command a consumer added of their own is such a command. For example, `rtk rm -rf /` gives `plain` with
+`args: ["rm", "/"]`. Add one per call with `UnwrapOptions.wrapperResolver` (section 7).
 
 The same holds, by design, for tools that run a command given as a string in their own language or on another
 machine: `python -c`, `perl -e`, `node -e`, `ruby -e`, `awk 'BEGIN{system(...)}'`, `ssh host CMD`, `docker exec C CMD`,
@@ -273,6 +272,10 @@ Notes on the table:
     are `wrapped-script`, so `isShellInterpreter` is true for them. `watch` joins its words and runs `sh -c` (also with
     `-x`, over-approximated); `sg` passes one string to `/bin/sh`.
   - `caffeinate` is macOS only and not added.
+  - zsh text is parsed as bash, where zsh's precommand words are plain command names, so the table lists them:
+    `noglob CMD`, `nocorrect CMD`, `- CMD` and `repeat N CMD` are `wrapped`. `repeat N { … }` is `wrapped-opaque`
+    (`dynamic-script`): bash syntax cannot show the block. zsh syntax that bash rejects throws `ParseSyntaxError`.
+    fish text is not covered: only `fish -c SCRIPT` as a call is known, and its script is not parsed as fish.
 - `xargs [opts] cmd args` (added v0.9.0-beta.0) is a command-introducer: the inner command is the first word after
   xargs's own options (value-taking options are skipped; see the registry for the list). `xargs` with no command runs
   `echo` and stays `plain`. `{}` and other replacement strings stay in the inner `args`.
