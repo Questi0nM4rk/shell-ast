@@ -17,6 +17,7 @@ export {
   type CustomWrapperResolution,
   type CustomWrapperResolver,
   type CustomWrapperResolverInput,
+  scriptToParse,
   type UnwrapOptions,
   unwrapCall,
 } from "./unwrap.js";

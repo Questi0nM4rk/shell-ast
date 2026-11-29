@@ -9,6 +9,7 @@ import {
   isShellInterpreter,
   ParseSizeError,
   parse,
+  scriptToParse,
   type UnwrappedCall,
   unwrapDeepParsed,
 } from "../src/index.js";
@@ -98,4 +99,17 @@ test("env -S: a backslash a shell reads the same way stays readable", async () =
   expect(await chains(String.raw`env -S 'cat \"a b\"'`)).toEqual([
     String.raw`script:cat \"a b\" > cat "a b"`,
   ]);
+});
+
+test("scriptToParse is the text unwrapDeepParsed parsed for a layer", async () => {
+  for (const [src, text] of [
+    [`env -S "echo" marker`, "echo 'marker'"],
+    [`env -S "bash -c" "echo hello"`, "bash -c 'echo hello'"],
+  ] as const) {
+    const call = findCalls(await parse(src))[0]!;
+    const [layer] = await unwrapDeepParsed(call, parse);
+    if (layer?.kind !== "wrapped-script") throw new Error(`not a script: ${src}`);
+    expect(scriptToParse(layer)).toBe(text);
+    expect(layer.innerAst).toEqual(await parse(text));
+  }
 });

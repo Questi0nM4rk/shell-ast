@@ -60,6 +60,7 @@ export {
   type FindExecPrimary,
   findExecCalls,
   isShellInterpreter,
+  scriptToParse,
   unwrapCall,
   unwrapDeep,
   unwrapDeepParsed,
