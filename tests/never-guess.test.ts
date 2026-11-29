@@ -95,11 +95,28 @@ test("the size limit counts a leading BOM", async () => {
 // what GNU env 9.12 hands to the command for each string.
 test("env -S: the layer is an env call of the split words, each quoted", async () => {
   const last = async (src: string) => (await chains(src))[0]?.split(" > ").at(-1);
-  // `;` and `>` are arguments of echo, and so is the word after the string.
-  expect(await last("env -S 'echo ;' rm")).toBe("echo ; rm");
-  expect(await chains("env -S 'echo >' blocked-marker")).toEqual([
-    "script:env 'echo' '>' 'blocked-marker' > echo > blocked-marker",
-  ]);
+  // `;` and `>` are arguments of echo, each its own word, and so is the word
+  // after the string.
+  for (const [src, script, args] of [
+    ["env -S 'echo ;' rm", "env 'echo' ';' 'rm'", [";", "rm"]],
+    [
+      "env -S 'echo >' blocked-marker",
+      "env 'echo' '>' 'blocked-marker'",
+      [">", "blocked-marker"],
+    ],
+  ] as const) {
+    const call = findCalls(await parse(src))[0]!;
+    const [layer, inner] = await unwrapDeepParsed(call, parse);
+    expect(layer?.kind === "wrapped-script" && layer.script).toBe(script);
+    expect(inner?.kind === "wrapped" && [inner.cmd, inner.args]).toEqual([
+      "echo",
+      args,
+    ]);
+  }
+  // env's own options, before the string or in it, still decide what runs.
+  expect(await last("env -S '--help rm x'")).toBe("env rm x");
+  expect(await last("env -0S 'rm x'")).toBe("env rm x");
+  expect(await last("env -i -u0 -S 'rm x' y")).toBe("rm x y");
   expect(await last(`env -S "echo" marker`)).toBe("echo marker");
   expect(await chains(`env -S "bash -c" "echo hello"`)).toEqual([
     "script:env 'bash' '-c' 'echo hello' > bash echo hello > script:echo hello > echo hello",

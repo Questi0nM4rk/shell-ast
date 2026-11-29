@@ -195,7 +195,12 @@ export function unwrapCall(
         const lit = wordToLit(w);
         return lit === null ? '"$_"' : shellQuote(lit);
       });
-      const script = ["env", ...words, ...after].join(" ");
+      // env's own options before the string still hold (`env -0 -S 'cmd'` is
+      // an error, `env -iS` clears the environment), so they stay in the call.
+      const before = rawArgs.slice(0, i).map((w) => shellQuote(wordToLit(w) ?? ""));
+      const cluster = /^-([i0v]+)S/.exec(lit);
+      if (cluster) before.push(`-${cluster[1]}`);
+      const script = ["env", ...before, ...words, ...after].join(" ");
       return scriptResult(resolved, call, rawArgs, script, rawArgs.length);
     }
     // Lookup flag (`command -v rm`): nothing executes, so nothing is wrapped.

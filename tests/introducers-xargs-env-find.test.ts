@@ -85,7 +85,10 @@ describe("env -S / --split-string", () => {
     wrapper: "env",
     script: "env 'rm' '-rf' '/'",
   });
-  testCmd(`env -iS "FOO=1 rm /"`, { wrapper: "env", script: "env 'FOO=1' 'rm' '/'" });
+  testCmd(`env -iS "FOO=1 rm /"`, {
+    wrapper: "env",
+    script: "env -i 'FOO=1' 'rm' '/'",
+  });
   testCmd(`env -S "$CMD"`, {
     kind: "wrapped-opaque",
     wrapper: "env",

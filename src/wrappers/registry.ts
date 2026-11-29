@@ -253,6 +253,9 @@ export const WRAPPERS: Readonly<Record<string, WrapperSchema>> = {
     longEq: true,
     assignmentPrefix: true,
     splitString: true,
+    // `--help` and `--version` print and exit; `-0` with a command is an error.
+    // Matched as whole words: in `-u0` the `0` is a variable name.
+    lookupFlags: new Set(["--help", "--version", "--null", "-0"]),
   },
   timeout: {
     flagsWithArg: new Set(["-s", "--signal", "-k", "--kill-after"]),

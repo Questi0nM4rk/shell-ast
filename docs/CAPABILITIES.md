@@ -286,7 +286,10 @@ Notes on the table:
   quotes, `\_` and the other escapes, a `#` comment, and `${NAME}` as one `DYNAMIC` word. A STR that env rejects (a bare
   `$X`, an unknown escape, an open quote) is `wrapped-opaque` with reason `dynamic-script`, as a dynamic `env -S "$X"`
   is. `env` stays out of `isShellInterpreter`, so check the reason, not only the predicate. `scriptToParse(layer)`
-  returns `layer.script`, the text `innerAst` was parsed from.
+  returns `layer.script`, the text `innerAst` was parsed from. env's own options before STR stay in that call, and
+  `--help`, `--version` and `-0` / `--null` make `env` `plain`: it runs no command then. One approximation is left: an
+  unquoted `${NAME}` that stands alone is one `DYNAMIC` word, though env drops the word when the variable is unset, so
+  the words after it may sit one place earlier. An unknown option of env is skipped, though env would refuse it.
 
 **`find -exec` is not a wrapper — use `findExecCalls`** (added v0.9.0-beta.0). One `find` holds any number of
 `-exec`, `-execdir`, `-ok`, `-okdir` clauses, so a single `wrapped` result would hide all but one.
