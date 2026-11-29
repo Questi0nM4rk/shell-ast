@@ -176,14 +176,14 @@ export async function parse(
   // part of the first token (cmd: "﻿echo") and consumers see an
   // unresolvable command name. Files exported from Windows tooling
   // frequently carry one.
-  if (src.charCodeAt(0) === 0xfeff) {
-    src = src.slice(1);
-  }
-
+  // The limit counts the text as given, the BOM included.
   const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
   const bytes = Buffer.byteLength(src, "utf8");
   if (bytes > maxBytes) {
     throw new ParseSizeError(bytes, maxBytes);
+  }
+  if (src.charCodeAt(0) === 0xfeff) {
+    src = src.slice(1);
   }
 
   try {

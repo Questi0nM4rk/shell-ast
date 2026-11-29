@@ -7,6 +7,7 @@ import {
   findCalls,
   findExecCalls,
   isShellInterpreter,
+  ParseSizeError,
   parse,
   type UnwrappedCall,
   unwrapDeepParsed,
@@ -82,4 +83,19 @@ test("find -exec: `{}` where it can run is not a literal", async () => {
 test("a command substitution in an array index or beside an empty slice is found", async () => {
   expect(await chains("a=([$(rm x)]=y)")).toContain("rm x");
   expect(await chains('echo "${X::2}" "${X//}" $(rm x)')).toContain("rm x");
+});
+
+test("watch -xn1: the argv flag is found inside a cluster", async () => {
+  expect(await chains(`watch -xn1 rm "a; b"`)).toEqual(["rm a; b"]);
+});
+
+test("the size limit counts a leading BOM", async () => {
+  const text = `﻿#${"a".repeat(999_999)}`;
+  await expect(parse(text)).rejects.toBeInstanceOf(ParseSizeError);
+});
+
+test("env -S: a backslash a shell reads the same way stays readable", async () => {
+  expect(await chains(String.raw`env -S 'cat \"a b\"'`)).toEqual([
+    String.raw`script:cat \"a b\" > cat "a b"`,
+  ]);
 });

@@ -112,10 +112,10 @@ test("a dangerous command resolves to its real command, or is marked unknown", a
     // `git -C repo push`, `git -c k=v commit`: the subcommand is the first
     // positional, never the value of a global flag.
     if (real.includes("git")) {
-      expect([entry.id, GIT_SUBCOMMANDS.has(String(hits[0]?.args[0]))]).toEqual([
-        entry.id,
-        true,
-      ]);
+      const written = entry.input.command
+        .split(" ")
+        .find((word) => GIT_SUBCOMMANDS.has(word));
+      expect([entry.id, hits[0]?.args[0]]).toEqual([entry.id, written]);
     }
   }
   // The entries whose command or script only the running shell knows:

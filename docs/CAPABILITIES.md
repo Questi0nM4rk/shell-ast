@@ -284,8 +284,8 @@ Notes on the table:
   returned in `args`, unlike `bash -c` where they become `$0`. `env` stays out of `isShellInterpreter`: a dynamic
   `env -S "$X"` is `wrapped-opaque` with reason `dynamic-script`; check the reason, not only the predicate. `env`
   splits STR itself and runs no shell: shell syntax in STR (`rm a;b`) is read as a script all the same, which only adds
-  commands that do not run (over-approximation). A STR with a backslash is `wrapped-opaque`, because an env escape
-  (`rm\_-rf`) names another command than a shell would read.
+  commands that do not run (over-approximation). A STR with an env escape a shell reads differently (`\_`, `\c`, `\f`, `\n`, `\r`, `\t`, `\v`) is `wrapped-opaque`, because it
+  names another command than a shell would read (`rm\_-rf`).
 
 **`find -exec` is not a wrapper — use `findExecCalls`** (added v0.9.0-beta.0). One `find` holds any number of
 `-exec`, `-execdir`, `-ok`, `-okdir` clauses, so a single `wrapped` result would hide all but one.

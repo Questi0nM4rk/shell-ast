@@ -186,11 +186,14 @@ export function unwrapCall(
     const sf = scriptFlagAt(schema, lit, rawArgs, i);
     // env splits the string into an argv itself and runs no shell. Read as a
     // shell script, shell syntax in it (`rm a;b`) only adds commands that do
-    // not run, but an env escape (`rm\_-rf` is `rm -rf`) names another
-    // command than the one that runs, so that string is opaque.
+    // not run. An env escape that a shell reads differently (`\_` is a space,
+    // `\c` ends the string, `\f` `\n` `\r` `\t` `\v` are white space) names
+    // another command than the one that runs, so that string is opaque.
     if (sf) {
       const script =
-        typeof sf.script === "string" && sf.script.includes("\\") ? null : sf.script;
+        typeof sf.script === "string" && /\\[_cfnrtv]/.test(sf.script)
+          ? null
+          : sf.script;
       return scriptResult(resolved, call, rawArgs, script, sf.next);
     }
     // Lookup flag (`command -v rm`): nothing executes, so nothing is wrapped.
@@ -285,10 +288,13 @@ export function unwrapCall(
       const own = wordToLit(w);
       if (own === null) return false;
       if (argvFlags.has(own)) return true;
-      return (
-        /^-[A-Za-z]+$/.test(own) &&
-        [...argvFlags].some((f) => f.length === 2 && own.includes(f.charAt(1)))
-      );
+      if (!/^-[^-]/.test(own)) return false;
+      // A short cluster (`-xn1`): its letters up to one that takes a value.
+      for (const ch of own.slice(1)) {
+        if (argvFlags.has(`-${ch}`)) return true;
+        if (schema.flagsWithArg.has(`-${ch}`)) return false;
+      }
+      return false;
     });
   if ((schema.scriptFromRest && !argvMode) || shellMode) {
     return restScript(resolved, call, rawArgs, i, schema.scriptFromRest ?? "concat");
@@ -386,7 +392,8 @@ function replacementOf(
 /** xargs fills the replacement string in from stdin, so an inner word holding
  *  it is not a literal. Replaced only when it sits where it can run: in the
  *  command name, or in the words of an inner wrapper (`sh -c '{}'`, `sudo …`).
- *  A plain command keeps `{}` as a literal arg (`xargs -I{} rm {}`). */
+ *  A plain command keeps `{}` as a literal arg (`xargs -I{} rm {}`).
+ *  `find -exec` fills `{}` the same way. */
 export function fillReplacement(
   inner: readonly Word[],
   repl: string | undefined
