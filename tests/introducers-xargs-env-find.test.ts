@@ -75,11 +75,17 @@ describe("xargs wraps the command it runs", () => {
 });
 
 describe("env -S / --split-string", () => {
-  testCmd(`env -S "rm -rf /"`, { wrapper: "env", script: "rm -rf /" });
-  testCmd(`env -S'rm -rf /'`, { wrapper: "env", script: "rm -rf /" });
-  testCmd(`env --split-string "rm -rf /"`, { wrapper: "env", script: "rm -rf /" });
-  testCmd(`env --split-string='rm -rf /'`, { wrapper: "env", script: "rm -rf /" });
-  testCmd(`env -iS "FOO=1 rm /"`, { wrapper: "env", script: "FOO=1 rm /" });
+  testCmd(`env -S "rm -rf /"`, { wrapper: "env", script: "env 'rm' '-rf' '/'" });
+  testCmd(`env -S'rm -rf /'`, { wrapper: "env", script: "env 'rm' '-rf' '/'" });
+  testCmd(`env --split-string "rm -rf /"`, {
+    wrapper: "env",
+    script: "env 'rm' '-rf' '/'",
+  });
+  testCmd(`env --split-string='rm -rf /'`, {
+    wrapper: "env",
+    script: "env 'rm' '-rf' '/'",
+  });
+  testCmd(`env -iS "FOO=1 rm /"`, { wrapper: "env", script: "env 'FOO=1' 'rm' '/'" });
   testCmd(`env -S "$CMD"`, {
     kind: "wrapped-opaque",
     wrapper: "env",
@@ -92,10 +98,10 @@ describe("env -S / --split-string", () => {
   });
   testCmd(`sudo env -S "rm -rf /"`, { wrapper: "sudo", cmd: "env" });
 
-  test("trailing args are kept, appended to the argv rather than $0..", async () => {
+  test("the words after STR are appended to the argv, each quoted", async () => {
     const u = unwrapCall(await first(`env -S "rm -rf" /tmp`));
     if (u?.kind !== "wrapped-script") throw new Error("not a script");
-    expect(u.args).toEqual(["/tmp"]);
+    expect([u.script, u.args]).toEqual(["env 'rm' '-rf' '/tmp'", []]);
   });
 
   test("unwrapDeepParsed reaches the command inside the string", async () => {
@@ -107,9 +113,9 @@ describe("env -S / --split-string", () => {
     expect(script?.kind === "wrapped-script" && script.innerAst !== undefined).toBe(
       true
     );
-    // sudo > env (script), then the parsed `rm -rf /` call
-    expect(chain.map((u) => u.kind)).toEqual(["wrapped", "wrapped-script", "plain"]);
-    expect(chain[2]?.kind === "plain" && chain[2].cmd).toBe("rm");
+    // sudo > env (script), then the parsed `env FOO=1 rm -rf /` call
+    expect(chain.map((u) => u.kind)).toEqual(["wrapped", "wrapped-script", "wrapped"]);
+    expect(chain[2]?.kind === "wrapped" && chain[2].cmd).toBe("rm");
   });
 
   test("env stays out of isShellInterpreter", () => {

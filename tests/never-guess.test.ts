@@ -52,13 +52,6 @@ test("watch -x runs an argv, with no shell between", async () => {
   ]);
 });
 
-test("env -S with an env escape is opaque, never another command", async () => {
-  expect(await chains(String.raw`env -S 'rm\_-rf\_/'`)).toEqual([
-    "opaque:env:dynamic-script",
-  ]);
-  expect(await chains("env -S 'rm -rf x'")).toEqual(["script:rm -rf x > rm x"]);
-});
-
 test("xargs: the value of a long option is not read as -i", async () => {
   const [chain] = await chains("xargs -I% --arg-file -i sh -c 'rm %'");
   expect(chain?.endsWith("opaque:sh:dynamic-script")).toBe(true);
@@ -95,21 +88,48 @@ test("the size limit counts a leading BOM", async () => {
   await expect(parse(text)).rejects.toBeInstanceOf(ParseSizeError);
 });
 
-test("env -S: a backslash a shell reads the same way stays readable", async () => {
-  expect(await chains(String.raw`env -S 'cat \"a b\"'`)).toEqual([
-    String.raw`script:cat \"a b\" > cat "a b"`,
+// env splits the -S string itself and runs no shell. The expected words are
+// what GNU env 9.12 hands to the command for each string.
+test("env -S: the layer is an env call of the split words, each quoted", async () => {
+  const last = async (src: string) => (await chains(src))[0]?.split(" > ").at(-1);
+  // `;` and `>` are arguments of echo, and so is the word after the string.
+  expect(await last("env -S 'echo ;' rm")).toBe("echo ; rm");
+  expect(await chains("env -S 'echo >' blocked-marker")).toEqual([
+    "script:env 'echo' '>' 'blocked-marker' > echo > blocked-marker",
   ]);
+  expect(await last(`env -S "echo" marker`)).toBe("echo marker");
+  expect(await chains(`env -S "bash -c" "echo hello"`)).toEqual([
+    "script:env 'bash' '-c' 'echo hello' > bash echo hello > script:echo hello > echo hello",
+  ]);
+  // env reads the split words as its own arguments again.
+  expect(await last("env -S '-i FOO=bar rm -rf x'")).toBe("rm x");
+  // `\_` breaks a word, `\"` is a quote character, `#` opens a comment.
+  expect(await last(String.raw`env -S 'rm\_-rf\_/'`)).toBe("rm /");
+  expect(await last(String.raw`env -S 'cat \"a "b c" # d'`)).toBe('cat "a b c');
+  // ${NAME} is one unknown word, never split again.
+  expect(await last("env -S 'rm ${X} y'")).toBe("rm Symbol(shell-ast.DYNAMIC) y");
 });
 
-test("scriptToParse is the text unwrapDeepParsed parsed for a layer", async () => {
-  for (const [src, text] of [
-    [`env -S "echo" marker`, "echo 'marker'"],
-    [`env -S "bash -c" "echo hello"`, "bash -c 'echo hello'"],
-  ] as const) {
-    const call = findCalls(await parse(src))[0]!;
-    const [layer] = await unwrapDeepParsed(call, parse);
-    if (layer?.kind !== "wrapped-script") throw new Error(`not a script: ${src}`);
-    expect(scriptToParse(layer)).toBe(text);
-    expect(layer.innerAst).toEqual(await parse(text));
+test("env -S: a string env itself rejects is opaque", async () => {
+  for (const str of [
+    "rm $X",
+    String.raw`rm a\qb`,
+    "rm 'x",
+    String.raw`rm "a\cb"`,
+    "rm x\\",
+  ]) {
+    expect([
+      str,
+      await chains(`env -S ${JSON.stringify(str).replaceAll("$", "\\$")}`),
+    ]).toEqual([str, ["opaque:env:dynamic-script"]]);
   }
+});
+
+test("scriptToParse is the layer's script, the text innerAst was parsed from", async () => {
+  const call = findCalls(await parse("env -S 'echo ;' rm"))[0]!;
+  const [layer] = await unwrapDeepParsed(call, parse);
+  if (layer?.kind !== "wrapped-script") throw new Error("not a script");
+  expect(scriptToParse(layer)).toBe("env 'echo' ';' 'rm'");
+  expect(layer.script).toBe(scriptToParse(layer));
+  expect(layer.innerAst).toEqual(await parse(layer.script));
 });

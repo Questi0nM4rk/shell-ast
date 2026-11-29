@@ -279,13 +279,14 @@ Notes on the table:
 - `xargs [opts] cmd args` (added v0.9.0-beta.0) is a command-introducer: the inner command is the first word after
   xargs's own options (value-taking options are skipped; see the registry for the list). `xargs` with no command runs
   `echo` and stays `plain`. `{}` and other replacement strings stay in the inner `args`.
-- `env -S STR` / `-iS STR` / `-STR` / `--split-string[=]STR` (added v0.9.0-beta.0) is a `wrapped-script` whose `script`
-  is STR, so `unwrapDeepParsed` reaches the command inside. Arguments after STR are appended to that argv; they are
-  returned in `args`, unlike `bash -c` where they become `$0`. `env` stays out of `isShellInterpreter`: a dynamic
-  `env -S "$X"` is `wrapped-opaque` with reason `dynamic-script`; check the reason, not only the predicate. `env`
-  splits STR itself and runs no shell: shell syntax in STR (`rm a;b`) is read as a script all the same, which only adds
-  commands that do not run (over-approximation). A STR with an env escape a shell reads differently (`\_`, `\c`, `\f`, `\n`, `\r`, `\t`, `\v`) is `wrapped-opaque`, because it
-  names another command than a shell would read (`rm\_-rf`).
+- `env -S STR` / `-iS STR` / `-STR` / `--split-string[=]STR` (added v0.9.0-beta.0) is a `wrapped-script`. `env` splits
+  STR itself and runs no shell, then reads the words and the ones after STR as its own arguments again. So `script` is
+  an `env` call of exactly those words, each quoted: `env -S 'echo ;' rm` gives `env 'echo' ';' 'rm'`, and
+  `unwrapDeepParsed` goes on to `echo` with the arguments `;` and `rm`. `args` is empty. The split follows GNU env:
+  quotes, `\_` and the other escapes, a `#` comment, and `${NAME}` as one `DYNAMIC` word. A STR that env rejects (a bare
+  `$X`, an unknown escape, an open quote) is `wrapped-opaque` with reason `dynamic-script`, as a dynamic `env -S "$X"`
+  is. `env` stays out of `isShellInterpreter`, so check the reason, not only the predicate. `scriptToParse(layer)`
+  returns `layer.script`, the text `innerAst` was parsed from.
 
 **`find -exec` is not a wrapper — use `findExecCalls`** (added v0.9.0-beta.0). One `find` holds any number of
 `-exec`, `-execdir`, `-ok`, `-okdir` clauses, so a single `wrapped` result would hide all but one.

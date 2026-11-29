@@ -15,6 +15,7 @@ import {
   wordToLit,
 } from "../flags.js";
 import type { CallExprNode, Word } from "../types.js";
+import { shellQuote, splitEnvString } from "./env-split.js";
 import {
   lookupOpaqueArgs,
   lookupWrapper,
@@ -95,22 +96,12 @@ function runsOpaqueCode(call: CallExprNode, opaque: OpaqueArgs): boolean {
   return false;
 }
 
-/** The source text to parse for a `wrapped-script` layer. Usually `u.script`;
- *  for `env -S STR a b` the words after STR are appended to the split argv
- *  (`env -S bash -c 'rm x'` runs `bash -c 'rm x'`), so they are quoted onto it. */
+/** The source text `unwrapDeepParsed` parses for a `wrapped-script` layer:
+ *  its `script`. A consumer that judges a layer reads this same text. */
 export function scriptToParse(
   u: Extract<UnwrappedCall, { kind: "wrapped-script" }>
 ): string {
-  if (
-    !lookupWrapper(basenameForLookup(u.wrapper))?.splitString ||
-    u.args.length === 0
-  ) {
-    return u.script;
-  }
-  const words = u.args.map((a) =>
-    a === DYNAMIC ? '"$_"' : `'${a.replaceAll("'", "'\\''")}'`
-  );
-  return `${u.script} ${words.join(" ")}`;
+  return u.script;
 }
 
 /** Unwrap a CallExpr. Sync; never parses the inner script for
@@ -184,17 +175,28 @@ export function unwrapCall(
 
     // env's split-string flag — extract the script string.
     const sf = scriptFlagAt(schema, lit, rawArgs, i);
-    // env splits the string into an argv itself and runs no shell. Read as a
-    // shell script, shell syntax in it (`rm a;b`) only adds commands that do
-    // not run. An env escape that a shell reads differently (`\_` is a space,
-    // `\c` ends the string, `\f` `\n` `\r` `\t` `\v` are white space) names
-    // another command than the one that runs, so that string is opaque.
+    // env splits the string into words itself and runs no shell, then reads
+    // those words and the ones after STR as its own arguments again (`env -S
+    // '-i A=1 cmd' arg`). So the script is an `env` call of exactly those
+    // words, each quoted: `;` and `>` in STR stay arguments. A string env
+    // rejects has no words and is opaque.
     if (sf) {
-      const script =
-        typeof sf.script === "string" && /\\[_cfnrtv]/.test(sf.script)
-          ? null
-          : sf.script;
-      return scriptResult(resolved, call, rawArgs, script, sf.next);
+      const words = typeof sf.script === "string" ? splitEnvString(sf.script) : null;
+      if (words === null) {
+        return scriptResult(
+          resolved,
+          call,
+          rawArgs,
+          sf.script === undefined ? undefined : null,
+          sf.next
+        );
+      }
+      const after = rawArgs.slice(sf.next).map((w) => {
+        const lit = wordToLit(w);
+        return lit === null ? '"$_"' : shellQuote(lit);
+      });
+      const script = ["env", ...words, ...after].join(" ");
+      return scriptResult(resolved, call, rawArgs, script, rawArgs.length);
     }
     // Lookup flag (`command -v rm`): nothing executes, so nothing is wrapped.
     if (
