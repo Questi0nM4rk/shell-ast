@@ -1,0 +1,37 @@
+{"str":"a \"\" b","words":["a","","b"]}
+{"str":"\"\" x","words":["","x"]}
+{"str":"a;b >c |d &e","words":["a;b",">c","|d","&e"]}
+{"str":"'a b' \"c d\" e\\_f","words":["a b","c d","e","f"]}
+{"str":"a\\tb \"c\\td\" 'e\\tf'","words":["a\tb","c\td","e\\tf"]}
+{"str":"a\\#b #comment here","words":["a#b"]}
+{"str":"x#y z","words":["x#y","z"]}
+{"str":"\"a\\_b\" c\\_\\_d","words":["a b","c","d"]}
+{"str":"'it\\'s' 'back\\\\slash' 'q\"q'","words":["it's","back\\slash","q\"q"]}
+{"str":"\"dq'in\" \"esc\\\"q\" \"b\\\\s\"","words":["dq'in","esc\"q","b\\s"]}
+{"str":"a'b'\"c\"d''e","words":["abcde"]}
+{"str":"\\$lit \\\"q \\'s \\\\b","words":["$lit","\"q","'s","\\b"]}
+{"str":"x \\c ignored words","words":["x"]}
+{"str":"  lead   and   trail","words":["lead","and","trail"]}
+{"str":"a\\nb \"c\\nd\"","words":["a\nb","c\nd"]}
+{"str":"'' \"\" ''","words":["","",""]}
+{"str":"-n one","words":["-n","one"]}
+{"str":"tab\tsep","words":["tab","sep"]}
+{"str":"a\\vb\\fc\\rd","words":["a\u000bb\fc\rd"]}
+{"str":"\"x # not comment\" y","words":["x # not comment","y"]}
+{"str":"z '#q'","words":["z","#q"]}
+{"str":"nb sp","words":["nb","sp"]}
+{"str":"a\\_ b","words":["a","b"]}
+{"str":"'a\\qb' c","words":["a\\qb","c"]}
+{"str":"\"a'b\" 'c\"d'","words":["a'b","c\"d"]}
+{"str":"a\\\\_b","words":["a\\_b"]}
+{"str":"x\"y\"\\_z","words":["xy","z"]}
+{"str":"\"q\"\\c tail","words":["q"]}
+{"str":"a\\_\"\" b","words":["a","","b"]}
+{"str":"\\_lead","words":["lead"]}
+{"str":"a \"b\\_c\"\\_d","words":["a","b c","d"]}
+{"str":"rm $X","words":null}
+{"str":"rm a\\qb","words":null}
+{"str":"rm 'x","words":null}
+{"str":"rm \"a\\cb\"","words":null}
+{"str":"rm x\\","words":null}
+{"str":"nb sp x","words":["nb sp","x"]}

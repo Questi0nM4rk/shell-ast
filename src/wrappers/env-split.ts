@@ -40,7 +40,9 @@ export function splitEnvString(str: string): string[] | null {
   let quote: "'" | '"' | null = null;
 
   const flush = (): string => {
-    const text = (word ?? "") + (run === "" && word !== null ? "" : shellQuote(run));
+    // An empty run adds nothing after a `${NAME}`, but alone it is the empty
+    // word (`""`), which env passes on and a shell must read as `''`.
+    const text = run === "" && word ? word : (word ?? "") + shellQuote(run);
     run = "";
     return text;
   };
@@ -61,11 +63,14 @@ export function splitEnvString(str: string): string[] | null {
       } else run += ch;
       continue;
     }
-    if (quote === null && /\s/.test(ch)) {
+    // env's white space is these six bytes only; a no-break space is a letter.
+    if (quote === null && " \t\n\v\f\r".includes(ch)) {
       endWord();
       continue;
     }
     if (quote === null && ch === "#" && word === null) break;
+    // `\_` and `\c` at the start of a word open no word.
+    const opens = word === null;
     word ??= "";
     if (ch === '"') {
       quote = quote === null ? '"' : null;
@@ -89,10 +94,12 @@ export function splitEnvString(str: string): string[] | null {
     const next = str.charAt(i + 1);
     i++;
     if (next === "_") {
-      if (quote === null) endWord();
-      else run += " ";
+      if (quote !== null) run += " ";
+      else if (opens) word = null;
+      else endWord();
     } else if (next === "c") {
       if (quote !== null) return null;
+      if (opens) word = null;
       endWord();
       return words;
     } else if (next in CONTROL) {

@@ -3,6 +3,7 @@
 // neighbour. Each case was a wrong answer once. Strings are parsed, never run.
 
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import {
   findCalls,
   findExecCalls,
@@ -12,7 +13,9 @@ import {
   scriptToParse,
   type UnwrappedCall,
   unwrapDeepParsed,
+  wordToLit,
 } from "../src/index.js";
+import { splitEnvString } from "../src/wrappers/env-split.js";
 
 const show = (u: UnwrappedCall): string => {
   if (u.kind === "wrapped-script") return `script:${u.script}`;
@@ -132,4 +135,26 @@ test("scriptToParse is the layer's script, the text innerAst was parsed from", a
   expect(scriptToParse(layer)).toBe("env 'echo' ';' 'rm'");
   expect(layer.script).toBe(scriptToParse(layer));
   expect(layer.innerAst).toEqual(await parse(layer.script));
+});
+
+// tests/fixtures/env-split.jsonl is recorded from GNU env 9.12: the words it
+// hands to a command for each -S string, or null when it rejects the string.
+test("env -S: the split words, read back by the shell parser, are env's own", async () => {
+  const lines = readFileSync(
+    new URL("./fixtures/env-split.jsonl", import.meta.url),
+    "utf8"
+  )
+    .split("\n")
+    .filter((line) => line !== "");
+  expect(lines.length).toBe(37);
+  for (const line of lines) {
+    const { str, words } = JSON.parse(line) as { str: string; words: string[] | null };
+    const split = splitEnvString(str);
+    if (split === null || words === null) {
+      expect([str, split]).toEqual([str, words]);
+      continue;
+    }
+    const call = findCalls(await parse(["x", ...split].join(" ")))[0]!;
+    expect([str, call.args.slice(1).map(wordToLit)]).toEqual([str, words]);
+  }
 });
