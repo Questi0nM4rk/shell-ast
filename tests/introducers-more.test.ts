@@ -161,7 +161,6 @@ describe("introducers that run a script string", () => {
     [`watch -n 5 "rm -rf /"`, "watch", "rm -rf /"],
     [`watch -n5 -d rm -rf /`, "watch", "rm -rf /"],
     [`watch --interval=2 --differences=permanent rm -rf /`, "watch", "rm -rf /"],
-    [`watch -x rm -rf /`, "watch", "rm -rf /"],
     // sg: the command is one string for /bin/sh, with or without -c.
     [`sg docker "rm -rf /"`, "sg", "rm -rf /"],
     [`sg docker -c "rm -rf /"`, "sg", "rm -rf /"],
@@ -193,7 +192,7 @@ describe("introducers that run a script string", () => {
 
   test("they count as script carriers, the exec introducers do not", () => {
     for (const n of ["flock", "watch", "sg"]) expect(isShellInterpreter(n)).toBe(true);
-    for (const [n] of EXEC_CASES.filter(([n]) => n !== "flock")) {
+    for (const [n] of EXEC_CASES.filter(([n]) => n !== "flock" && n !== "repeat")) {
       expect(isShellInterpreter(n)).toBe(false);
     }
   });

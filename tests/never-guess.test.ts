@@ -1,0 +1,85 @@
+// A resolution is never a guess: where the text does not fix what runs, the
+// result is opaque, and a command that does run is never hidden behind a
+// neighbour. Each case was a wrong answer once. Strings are parsed, never run.
+
+import { expect, test } from "bun:test";
+import {
+  findCalls,
+  findExecCalls,
+  isShellInterpreter,
+  parse,
+  type UnwrappedCall,
+  unwrapDeepParsed,
+} from "../src/index.js";
+
+const show = (u: UnwrappedCall): string => {
+  if (u.kind === "wrapped-script") return `script:${u.script}`;
+  if (u.kind === "wrapped-opaque") return `opaque:${u.wrapper}:${u.reason}`;
+  return `${u.cmd} ${u.args.map(String).join(" ")}`.trim();
+};
+
+/** Each call's chain, one string per call. */
+async function chains(src: string): Promise<string[]> {
+  const out: string[] = [];
+  for (const call of findCalls(await parse(src))) {
+    out.push((await unwrapDeepParsed(call, parse)).map(show).join(" > "));
+  }
+  return out;
+}
+
+/** The chain of each `find -exec` clause of the first call. */
+async function clauses(src: string): Promise<string[]> {
+  const call = findCalls(await parse(src))[0]!;
+  const out: string[] = [];
+  for (const clause of findExecCalls(call)) {
+    out.push((await unwrapDeepParsed(clause.call, parse)).map(show).join(" > "));
+  }
+  return out;
+}
+
+test("zsh repeat: a negated pipeline or a block is opaque, and repeat is a shell", async () => {
+  expect(await chains("repeat 1 ! rm x")).toEqual(["opaque:repeat:dynamic-script"]);
+  expect(await chains("repeat 1 { rm x }")).toEqual(["opaque:repeat:dynamic-script"]);
+  expect(isShellInterpreter("repeat")).toBe(true);
+});
+
+test("watch -x runs an argv, with no shell between", async () => {
+  expect(await chains(`watch -x rm "a;b"`)).toEqual(["rm a;b"]);
+  expect(await chains(`watch -n1 -x sh -c "rm x"`)).toEqual([
+    "sh rm x > script:rm x > rm x",
+  ]);
+});
+
+test("env -S with an env escape is opaque, never another command", async () => {
+  expect(await chains(String.raw`env -S 'rm\_-rf\_/'`)).toEqual([
+    "opaque:env:dynamic-script",
+  ]);
+  expect(await chains("env -S 'rm -rf x'")).toEqual(["script:rm -rf x > rm x"]);
+});
+
+test("xargs: the value of a long option is not read as -i", async () => {
+  const [chain] = await chains("xargs -I% --arg-file -i sh -c 'rm %'");
+  expect(chain?.endsWith("opaque:sh:dynamic-script")).toBe(true);
+});
+
+test("find -exec: a primary spelled as a file name does not hide the next clause", async () => {
+  expect(await clauses(String.raw`find . -name -exec -o -exec rm {} \;`)).toEqual([
+    "-o rm {}",
+    "rm {}",
+  ]);
+});
+
+test("find -exec: `{}` where it can run is not a literal", async () => {
+  expect(await clauses(String.raw`find . -exec sh -c 'rm {}' \;`)).toEqual([
+    "opaque:sh:dynamic-script",
+  ]);
+  expect(await clauses(String.raw`find . -exec {} \;`)).toEqual([
+    "opaque:$(...):dynamic-command",
+  ]);
+  expect(await clauses("find . -exec rm -rf {} +")).toEqual(["rm {}"]);
+});
+
+test("a command substitution in an array index or beside an empty slice is found", async () => {
+  expect(await chains("a=([$(rm x)]=y)")).toContain("rm x");
+  expect(await chains('echo "${X::2}" "${X//}" $(rm x)')).toContain("rm x");
+});

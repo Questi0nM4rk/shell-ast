@@ -184,7 +184,15 @@ export function unwrapCall(
 
     // env's split-string flag — extract the script string.
     const sf = scriptFlagAt(schema, lit, rawArgs, i);
-    if (sf) return scriptResult(resolved, call, rawArgs, sf.script, sf.next);
+    // env splits the string into an argv itself and runs no shell. Read as a
+    // shell script, shell syntax in it (`rm a;b`) only adds commands that do
+    // not run, but an env escape (`rm\_-rf` is `rm -rf`) names another
+    // command than the one that runs, so that string is opaque.
+    if (sf) {
+      const script =
+        typeof sf.script === "string" && sf.script.includes("\\") ? null : sf.script;
+      return scriptResult(resolved, call, rawArgs, script, sf.next);
+    }
     // Lookup flag (`command -v rm`): nothing executes, so nothing is wrapped.
     if (
       (lookupChars &&
@@ -269,12 +277,28 @@ export function unwrapCall(
   }
 
   // `watch`, `sg`: the rest is a script for sh, not a command.
-  if (schema.scriptFromRest || shellMode) {
+  // `watch -x CMD ARGS` runs the words as an argv, so they are a command.
+  const argvFlags = schema.argvFlags;
+  const argvMode =
+    argvFlags !== undefined &&
+    rawArgs.slice(0, i).some((w) => {
+      const own = wordToLit(w);
+      if (own === null) return false;
+      if (argvFlags.has(own)) return true;
+      return (
+        /^-[A-Za-z]+$/.test(own) &&
+        [...argvFlags].some((f) => f.length === 2 && own.includes(f.charAt(1)))
+      );
+    });
+  if ((schema.scriptFromRest && !argvMode) || shellMode) {
     return restScript(resolved, call, rawArgs, i, schema.scriptFromRest ?? "concat");
   }
 
   const innerArgs = schema.replaceString
-    ? fillReplacement(rawArgs.slice(i), replacementOf(rawArgs.slice(0, i)))
+    ? fillReplacement(
+        rawArgs.slice(i),
+        replacementOf(rawArgs.slice(0, i), schema.flagsWithArg)
+      )
     : rawArgs.slice(i);
   const firstInner = innerArgs[0];
   const lastInner = innerArgs[innerArgs.length - 1];
@@ -291,9 +315,12 @@ export function unwrapCall(
   const fdScript =
     innerResolved !== null &&
     /^\/(?:dev|proc\/self)\/fd\/[1-9]\d*$/.test(innerResolved.cmd);
-  // zsh `repeat 3 { rm x }`: the words are a block that bash syntax cannot
-  // show, so `{` is never reported as the command that runs.
-  const block = innerResolved?.cmd === "{";
+  // zsh `repeat 3 { rm x }`, `repeat 3 ! rm x`: the words are a block or a
+  // negated pipeline that bash syntax cannot show, so `{` and `!` are never
+  // reported as the command that runs.
+  const block =
+    schema.shellBody === true &&
+    (innerResolved?.cmd === "{" || innerResolved?.cmd === "!");
   if (!innerResolved || fdScript || block) {
     // Inner is dynamic (`sudo $cmd`). Wrapper detection preserved.
     return {
@@ -319,12 +346,17 @@ export function unwrapCall(
 
 /** The replacement string xargs's own options name (`-I{}`, `-I %`, `-i`,
  *  `--replace=X`), or undefined. The last one wins, as in xargs. */
-function replacementOf(own: readonly Word[]): string | undefined {
+function replacementOf(
+  own: readonly Word[],
+  flagsWithArg: ReadonlySet<string>
+): string | undefined {
   let found: string | undefined;
   for (let k = 0; k < own.length; k++) {
     const lit = own[k] ? wordToLit(own[k] as Word) : null;
     if (lit === null) continue;
-    if (lit === "--replace") found = "{}";
+    // `--arg-file -i`: the next word is this option's value, not an option.
+    if (lit.startsWith("--") && flagsWithArg.has(lit)) k++;
+    else if (lit === "--replace") found = "{}";
     else if (lit.startsWith("--replace=")) found = lit.slice("--replace=".length);
     else if (/^-[^-]/.test(lit)) {
       for (let c = 1; c < lit.length; c++) {
@@ -355,7 +387,10 @@ function replacementOf(own: readonly Word[]): string | undefined {
  *  it is not a literal. Replaced only when it sits where it can run: in the
  *  command name, or in the words of an inner wrapper (`sh -c '{}'`, `sudo …`).
  *  A plain command keeps `{}` as a literal arg (`xargs -I{} rm {}`). */
-function fillReplacement(inner: readonly Word[], repl: string | undefined): Word[] {
+export function fillReplacement(
+  inner: readonly Word[],
+  repl: string | undefined
+): Word[] {
   if (repl === undefined) return [...inner];
   const holds = (w: Word) => wordToLit(w)?.includes(repl) === true;
   const head = inner[0];

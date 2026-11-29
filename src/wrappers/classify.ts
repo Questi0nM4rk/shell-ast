@@ -38,6 +38,7 @@ export function isShellInterpreter(name: string): boolean {
     schema.commandFlag !== undefined ||
     schema.commandFromArgs !== undefined ||
     schema.scriptFromRest !== undefined ||
-    schema.scriptFile === true
+    schema.scriptFile === true ||
+    schema.shellBody === true
   );
 }

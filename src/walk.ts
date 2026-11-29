@@ -105,6 +105,7 @@ function walkChildren(node: ShellNode, visitor: Visitor): void {
       for (const e of node.elems) walk(e, visitor);
       break;
     case "ArrayElem":
+      if (node.index) walk(node.index, visitor);
       if (node.value) walk(node.value, visitor);
       break;
     case "WordIter":
@@ -134,11 +135,11 @@ function walkChildren(node: ShellNode, visitor: Visitor): void {
     case "ParamExp":
       if (node.index) walk(node.index, visitor);
       if (node.slice) {
-        walk(node.slice.offset, visitor);
+        if (node.slice.offset) walk(node.slice.offset, visitor);
         if (node.slice.length) walk(node.slice.length, visitor);
       }
       if (node.repl) {
-        walk(node.repl.orig, visitor);
+        if (node.repl.orig) walk(node.repl.orig, visitor);
         if (node.repl.with) walk(node.repl.with, visitor);
       }
       if (node.exp?.word) walk(node.exp.word, visitor);

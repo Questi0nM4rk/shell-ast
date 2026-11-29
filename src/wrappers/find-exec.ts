@@ -14,6 +14,7 @@
 import { resolveFlags, wordToLit } from "../flags.js";
 import type { CallExprNode, Word } from "../types.js";
 import type { UnwrappedCall } from "./types.js";
+import { fillReplacement } from "./unwrap.js";
 
 export type FindExecPrimary = "-exec" | "-execdir" | "-ok" | "-okdir";
 
@@ -46,22 +47,19 @@ export function findExecCalls(target: CallExprNode | UnwrappedCall): FindExecCla
 
   const words = call.args.slice(1);
   const out: FindExecClause[] = [];
-  let i = 0;
-  while (i < words.length) {
-    const lit = wordToLit(words[i] as Word);
-    if (lit === null || !PRIMARIES.has(lit)) {
-      i++;
-      continue;
-    }
+  // Every word spelled like a primary opens a clause, also one inside another
+  // clause: in `-name -exec -o -exec rm {} \;` the first `-exec` is a file
+  // name, and skipping past its "clause" would hide the real one.
+  for (let at = 0; at < words.length; at++) {
+    const lit = wordToLit(words[at] as Word);
+    if (lit === null || !PRIMARIES.has(lit)) continue;
     const inner: Word[] = [];
     let terminator: ";" | "+" | null = null;
-    i++;
-    for (; i < words.length; i++) {
+    for (let i = at + 1; i < words.length; i++) {
       const w = words[i] as Word;
       const t = wordToLit(w);
       if (t === ";") {
         terminator = ";";
-        i++;
         break;
       }
       if (
@@ -70,7 +68,6 @@ export function findExecCalls(target: CallExprNode | UnwrappedCall): FindExecCla
         wordToLit(inner[inner.length - 1] as Word) === "{}"
       ) {
         terminator = "+";
-        i++;
         break;
       }
       inner.push(w);
@@ -84,7 +81,10 @@ export function findExecCalls(target: CallExprNode | UnwrappedCall): FindExecCla
       call: {
         type: "CallExpr",
         assigns: [],
-        args: inner,
+        // find writes the file name over `{}`, so where `{}` can run (the
+        // command name, the words of a wrapper such as `sh -c '… {}'`) the
+        // word is not a literal.
+        args: fillReplacement(inner, "{}"),
         pos: first.pos,
         end: last.end,
       },

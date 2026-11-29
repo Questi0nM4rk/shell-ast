@@ -89,6 +89,14 @@ export interface WrapperSchema {
   /** xargs: `-I R`, `-iR`, `--replace[=R]` name a replacement string; inner
    *  words holding it are filled from stdin, so they are not literals. */
   replaceString?: boolean;
+  /** Flags that make a `scriptFromRest` wrapper run its words as an argv, with
+   *  no shell between (`watch -x CMD ARGS`, `--exec`). The result is `wrapped`. */
+  argvFlags?: ReadonlySet<string>;
+  /** The inner words are shell syntax that the wrapper's own shell runs (zsh
+   *  `repeat N …`). A body that opens with `{` or `!` is a block or a negated
+   *  pipeline, not a command of that name, so it is `wrapped-opaque`; this
+   *  makes the wrapper a shell interpreter for `isShellInterpreter`. */
+  shellBody?: boolean;
 }
 
 const SHELL_SCHEMA: WrapperSchema = {
@@ -266,7 +274,12 @@ export const WRAPPERS: Readonly<Record<string, WrapperSchema>> = {
   noglob: { flagsWithArg: new Set(), longEq: false },
   nocorrect: { flagsWithArg: new Set(), longEq: false },
   "-": { flagsWithArg: new Set(), longEq: false },
-  repeat: { flagsWithArg: new Set(), longEq: false, leadingPositionals: 1 },
+  repeat: {
+    flagsWithArg: new Set(),
+    longEq: false,
+    leadingPositionals: 1,
+    shellBody: true,
+  },
   //   xargs [opts] cmd args              - runs cmd with stdin items appended.
   //     Value-taking options (GNU xargs; -J/-R/-S are BSD): the inner command
   //     is the first non-option word. Optional-argument forms (-e, -i, -l,
@@ -502,11 +515,12 @@ export const WRAPPERS: Readonly<Record<string, WrapperSchema>> = {
     longEq: true,
     leadingPositionals: 1,
   },
-  //   watch joins its words and runs `sh -c` (also with -x, over-approximated).
+  //   watch joins its words and runs `sh -c`; with -x / --exec it runs them as an argv.
   watch: {
     flagsWithArg: new Set(["-n", "-q", "-s", "--interval", "--equexit", "--shotsdir"]),
     longEq: true,
     scriptFromRest: "concat",
+    argvFlags: new Set(["-x", "--exec"]),
   },
   strace: {
     flagsWithArg: new Set([

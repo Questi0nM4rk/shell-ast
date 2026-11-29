@@ -345,14 +345,14 @@ export interface ParenTest extends BaseNode {
 // Note: Slice, Replace, Expansion have no source positions in mvdan/sh.
 export interface Slice {
   type: "Slice";
-  offset: ArithmExpr;
+  offset: ArithmExpr | null; // null in `${x::2}`
   length: ArithmExpr | null;
 }
 
 export interface Replace {
   type: "Replace";
   all: boolean;
-  orig: Word;
+  orig: Word | null; // null in `${x//}`
   with: Word | null;
 }
 

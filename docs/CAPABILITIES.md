@@ -269,8 +269,8 @@ Notes on the table:
   - `chroot NEWROOT [CMD]`, `taskset MASK CMD`, `chrt [PRIORITY] CMD` skip one leading positional (`chrt` only when it
     is a number). `chroot NEWROOT` alone runs the default shell and stays `plain`.
   - `flock FILE CMD`, `flock FILE -c SCRIPT` / `--command SCRIPT`, `watch`, and `sg GROUP [-c] CMD` carry a script and
-    are `wrapped-script`, so `isShellInterpreter` is true for them. `watch` joins its words and runs `sh -c` (also with
-    `-x`, over-approximated); `sg` passes one string to `/bin/sh`.
+    are `wrapped-script`, so `isShellInterpreter` is true for them. `watch` joins its words and runs `sh -c`; with `-x` /
+    `--exec` it runs them as an argv and is `wrapped`. `sg` passes one string to `/bin/sh`.
   - `caffeinate` is macOS only and not added.
   - zsh text is parsed as bash, where zsh's precommand words are plain command names, so the table lists them:
     `noglob CMD`, `nocorrect CMD`, `- CMD` and `repeat N CMD` are `wrapped`. `repeat N { … }` is `wrapped-opaque`
@@ -282,7 +282,10 @@ Notes on the table:
 - `env -S STR` / `-iS STR` / `-STR` / `--split-string[=]STR` (added v0.9.0-beta.0) is a `wrapped-script` whose `script`
   is STR, so `unwrapDeepParsed` reaches the command inside. Arguments after STR are appended to that argv; they are
   returned in `args`, unlike `bash -c` where they become `$0`. `env` stays out of `isShellInterpreter`: a dynamic
-  `env -S "$X"` is `wrapped-opaque` with reason `dynamic-script`; check the reason, not only the predicate.
+  `env -S "$X"` is `wrapped-opaque` with reason `dynamic-script`; check the reason, not only the predicate. `env`
+  splits STR itself and runs no shell: shell syntax in STR (`rm a;b`) is read as a script all the same, which only adds
+  commands that do not run (over-approximation). A STR with a backslash is `wrapped-opaque`, because an env escape
+  (`rm\_-rf`) names another command than a shell would read.
 
 **`find -exec` is not a wrapper — use `findExecCalls`** (added v0.9.0-beta.0). One `find` holds any number of
 `-exec`, `-execdir`, `-ok`, `-okdir` clauses, so a single `wrapped` result would hide all but one.
@@ -290,7 +293,10 @@ Notes on the table:
 synthetic CallExpr of the words up to the `;` / `+` terminator (`+` only counts straight after `{}`; `terminator` is
 `null` when missing). Feed `call` to `resolveFlags`, `unwrapCall` or `unwrapDeep` (`find . -exec sudo rm {} \;`). For
 `sudo find …` unwrap first and pass the result (or the last `unwrapDeep` layer); a raw `sudo find` CallExpr yields `[]`.
-A word spelled `-exec` that is really another primary's argument is reported as a clause (over-approximation).
+A word spelled `-exec` that is really another primary's argument is reported as a clause (over-approximation), and
+the words after it are still searched for the next clause. find writes the file name over `{}`: a plain command keeps
+`{}` as a literal word (`rm {}`), but in the command name or in the words of a wrapper (`sh -c 'rm {}'`) the word is
+`DYNAMIC`, so that clause is `wrapped-opaque`.
 
 ---
 
