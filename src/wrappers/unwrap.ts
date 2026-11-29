@@ -166,7 +166,7 @@ export function unwrapCall(
 
   // commandFromArgs wrappers (eval) — script is positional, not -c flagged.
   if (schema.commandFromArgs) {
-    return unwrapPositionalScript(resolved, call, schema);
+    return unwrapPositionalScript(resolved, call);
   }
 
   // Standard flag-walker.
@@ -588,8 +588,7 @@ function unwrapCustom(
 /** Internal: handle eval-style positional-script wrappers. */
 function unwrapPositionalScript(
   resolved: ResolvedCall,
-  call: CallExprNode,
-  schema: WrapperSchema
+  call: CallExprNode
 ): UnwrappedCall {
   const positional = call.args.slice(1);
   if (positional.length === 0) {
@@ -618,12 +617,10 @@ function unwrapPositionalScript(
     }
     literals.push(lit);
   }
-  const script =
-    schema.commandFromArgs === "concat" ? literals.join(" ") : (literals[0] ?? "");
   return {
     kind: "wrapped-script",
     wrapper: resolved.cmd,
-    script,
+    script: literals.join(" "),
     flags: resolved.flags,
     args: [],
     raw: call,

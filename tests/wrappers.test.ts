@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { unwrapCall } from "../src/semantic.js";
+import { unwrapCall } from "../src/index.js";
 import type { CallExprNode } from "../src/types.js";
 import { makeCall, makePos } from "./_factories.js";
 

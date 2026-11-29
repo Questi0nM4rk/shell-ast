@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { findCalls, parse, resolveFlags } from "../src/index.js";
-import { unwrapCall } from "../src/semantic.js";
+import { findCalls, parse, resolveFlags, unwrapCall } from "../src/index.js";
 
 describe("parse (WASM integration)", () => {
   test("returns ShellFile for simple command", async () => {

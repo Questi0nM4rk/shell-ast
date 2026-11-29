@@ -45,8 +45,7 @@ echo "[consumer-smoke] installing from tarball"
 bun add ./sa.tgz >/dev/null 2>&1
 
 cat > repro.ts <<'TS'
-import { parse, findCalls, resolveFlags } from "@questi0nm4rk/shell-ast";
-import { unwrapCall } from "@questi0nm4rk/shell-ast/semantic";
+import { parse, findCalls, resolveFlags, unwrapCall } from "@questi0nm4rk/shell-ast";
 
 const ast = await parse("rm -rf /; sudo -u root rm /");
 const calls = findCalls(ast);

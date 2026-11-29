@@ -33,9 +33,6 @@ src/
                     + GLOBAL_VALUE_FLAGS table (22 tools: git/docker/kubectl/
                     make/tar/xargs + aws/gcloud/terraform/npm/cargo/gh, plus helm/pnpm/bun/pip/uv/yarn/az/glab/kustomize/ansible-playbook) +
                     ResolveFlagsOptions + ResolvedCall.flagValues
-  semantic.ts       back-compat barrel — re-exports from ./wrappers/index.js
-                    (existing `from "./semantic.js"` and the `./semantic`
-                    subpath export both keep working)
   wrappers/
     registry.ts        WrapperSchema + WRAPPERS table (66 wrappers:
                        sudo/doas/pkexec/shells/eval/exec + env/timeout/

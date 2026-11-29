@@ -33,11 +33,10 @@ export interface WrapperSchema {
   leadingPositionals?: number;
   /** Some shells take their script via positional args, not a flag:
    *    "concat" — `eval "rm" "-rf" "/"` joins args[1:] with spaces
-   *    "first"  — (reserved for future shapes; not currently used)
    *  When set, the wrapper produces a "wrapped-script" variant whose
    *  script field is built from positional args after the wrapper's
    *  own flags are consumed. */
-  commandFromArgs?: "concat" | "first";
+  commandFromArgs?: "concat";
   /** When true, skip leading `NAME=value` positional tokens before the
    *  inner command — `env FOO=bar cmd`. (`env` puts its temp-env
    *  assignments in argv, not in the shell-level CallExpr.assigns.) */

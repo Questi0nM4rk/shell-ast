@@ -38,29 +38,29 @@ export {
   wordToParts,
 } from "./flags.js";
 
-// ─── semantic.ts — discriminated UnwrappedCall ───────────────────────────────
+// ─── wrappers — discriminated UnwrappedCall ──────────────────────────────────
 
-import type { UnwrapOptions, UnwrappedCall } from "./semantic.js";
-import { unwrapCallParsed as _unwrapCallParsedInternal } from "./semantic.js";
 import type { StdinScript } from "./stdin-scripts.js";
 import { findStdinScriptsParsed as _findStdinScriptsParsedInternal } from "./stdin-scripts.js";
 import type { CallExprNode, ShellNode } from "./types.js";
+import type { UnwrapOptions, UnwrappedCall } from "./wrappers/index.js";
+import { unwrapCallParsed as _unwrapCallParsedInternal } from "./wrappers/index.js";
 
 export { type AliasUse, findAliasUses } from "./alias-uses.js";
+export { findStdinScripts, type StdinScript } from "./stdin-scripts.js";
 export type {
   CustomWrapperResolution,
   CustomWrapperResolver,
   CustomWrapperResolverInput,
   UnwrapOptions,
   UnwrappedCall,
-} from "./semantic.js";
-export { unwrapCall } from "./semantic.js";
-export { findStdinScripts, type StdinScript } from "./stdin-scripts.js";
+} from "./wrappers/index.js";
 export {
   type FindExecClause,
   type FindExecPrimary,
   findExecCalls,
   isShellInterpreter,
+  unwrapCall,
   unwrapDeep,
   unwrapDeepParsed,
 } from "./wrappers/index.js";

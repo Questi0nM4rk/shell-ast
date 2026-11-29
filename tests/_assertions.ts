@@ -11,10 +11,8 @@
 //   testCmd(`bash -c "rm -rf /"`,        { wrapper: "bash", script: "rm -rf /" });
 
 import { expect, test } from "bun:test";
-import type { ResolvedArg } from "../src/index.js";
-import { findCalls, parse, resolveFlags, wordToLit } from "../src/index.js";
-import type { UnwrappedCall } from "../src/semantic.js";
-import { unwrapCall } from "../src/semantic.js";
+import type { ResolvedArg, UnwrappedCall } from "../src/index.js";
+import { findCalls, parse, resolveFlags, unwrapCall, wordToLit } from "../src/index.js";
 
 type Dialect = "bash" | "posix" | "mksh";
 
