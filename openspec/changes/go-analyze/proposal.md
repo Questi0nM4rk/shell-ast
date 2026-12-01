@@ -84,9 +84,10 @@ reopens the lines named.
 4. **Learning what a text does by running it.** Decided by the owner on 2026-12-01: it becomes a
    feature of shell-ast, an option of the analysis that runs the text inside a micro virtual
    machine and reports what it did, accepted as slow (a start of about one second is fine). It is
-   the next change of this epic, `run-in-mvm`, with its own spec, written after a spike has
-   measured the start time on the owner's machine. This change keeps the call pure and adds
-   nothing for it: the pure core must exist first, and the new option is added beside it.
+   a later change of this epic, `run-in-mvm`, with its own spec. A spike measured it on the
+   owner's machine (task sa-mc8.6: start in about 200 to 290 ms, no network, a root that is not
+   the user's, traps on paths). It waits for the release of libkrun 2.0, whose interface replaces
+   the one the spike used. This change keeps the call pure and adds nothing for it.
 
 ## Critiques
 
