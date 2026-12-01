@@ -17,11 +17,14 @@ const maxFunctionDepth = 10
 // analyzer walks one parsed text in the order the shell would run it.
 type analyzer struct {
 	src   string
+	posix bool
 	out   []Execution
 	ctx   Context
 	io    []*syntax.Redirect
 	funcs map[string]*syntax.FuncDecl
 	depth int
+	steps int
+	st    state
 }
 
 func parse(text, shell string) (*syntax.File, error) {
@@ -50,107 +53,89 @@ func parse(text, shell string) (*syntax.File, error) {
 	return file, nil
 }
 
-func (a *analyzer) stmts(list []*syntax.Stmt) {
+// stmts walks statements in order and gives the status of the last one.
+func (a *analyzer) stmts(list []*syntax.Stmt) status {
+	last := okStatus
 	for _, s := range list {
-		a.stmt(s)
+		last = a.stmt(s)
 	}
+	return last
 }
 
-func (a *analyzer) stmt(s *syntax.Stmt) {
+func (a *analyzer) stmt(s *syntax.Stmt) status {
 	saved, savedIO := a.ctx, a.io
+	a.io = append(a.io[:len(a.io):len(a.io)], s.Redirs...)
+	var result status
 	if s.Background {
 		a.ctx.Background = true
+		a.isolated(func() { a.cmd(s.Cmd) })
+		result = okStatus
+	} else {
+		result = a.cmd(s.Cmd)
 	}
-	a.io = append(a.io[:len(a.io):len(a.io)], s.Redirs...)
-	a.cmd(s.Cmd)
 	for _, r := range s.Redirs {
 		a.wordSubsts(r.Word)
 		a.wordSubsts(r.Hdoc)
 	}
 	a.ctx, a.io = saved, savedIO
+	if s.Negated && result.known {
+		result.ok = !result.ok
+	}
+	return result
 }
 
-func (a *analyzer) cmd(c syntax.Command) {
+func (a *analyzer) cmd(c syntax.Command) status {
 	switch c := c.(type) {
 	case *syntax.CallExpr:
-		a.call(c)
+		return a.call(c)
 	case *syntax.BinaryCmd:
-		a.binary(c)
+		return a.binary(c)
 	case *syntax.IfClause:
-		a.ifClause(c)
+		return a.ifClause(c)
 	case *syntax.WhileClause:
-		a.stmts(c.Cond)
-		a.stmts(c.Do)
+		return a.whileClause(c)
 	case *syntax.ForClause:
-		a.forClause(c)
+		return a.forClause(c)
 	case *syntax.CaseClause:
 		a.wordSubsts(c.Word)
 		for _, item := range c.Items {
-			a.stmts(item.Stmts)
+			a.maybe(item.Stmts, origin{code: StateUnknown, span: a.span(c.Word)})
 		}
+		return unknownStatus
 	default:
-		a.otherCmd(c)
+		return a.otherCmd(c)
 	}
 }
 
-func (a *analyzer) otherCmd(c syntax.Command) {
+func (a *analyzer) otherCmd(c syntax.Command) status {
 	switch c := c.(type) {
 	case *syntax.Subshell:
 		saved := a.ctx
 		a.ctx.Subshell = true
-		a.stmts(c.Stmts)
+		var result status
+		a.isolated(func() { result = a.stmts(c.Stmts) })
 		a.ctx = saved
+		return result
 	case *syntax.Block:
-		a.stmts(c.Stmts)
+		return a.stmts(c.Stmts)
 	case *syntax.FuncDecl:
-		a.funcs[c.Name.Value] = c
+		if c.Name != nil && c.Body != nil {
+			a.funcs[c.Name.Value] = c
+		}
+		return okStatus
 	case *syntax.TimeClause:
 		if c.Stmt != nil {
-			a.stmt(c.Stmt)
+			return a.stmt(c.Stmt)
 		}
+		return okStatus
 	case *syntax.CoprocClause:
-		a.stmt(c.Stmt)
+		a.isolated(func() { a.stmt(c.Stmt) })
+		return okStatus
 	case *syntax.DeclClause:
-		a.assigns(c.Args)
+		return a.assigns(c.Args)
 	default:
 		a.nodeSubsts(c)
-	}
-}
-
-func (a *analyzer) binary(c *syntax.BinaryCmd) {
-	saved := a.ctx
-	if c.Op == syntax.Pipe || c.Op == syntax.PipeAll {
-		a.ctx.Pipeline = true
-	}
-	a.stmt(c.X)
-	a.stmt(c.Y)
-	a.ctx = saved
-}
-
-func (a *analyzer) ifClause(c *syntax.IfClause) {
-	for clause := c; clause != nil; clause = clause.Else {
-		a.stmts(clause.Cond)
-		a.stmts(clause.Then)
-	}
-}
-
-func (a *analyzer) forClause(c *syntax.ForClause) {
-	if loop, ok := c.Loop.(*syntax.WordIter); ok {
-		for _, w := range loop.Items {
-			a.wordSubsts(w)
-		}
-	} else {
-		a.nodeSubsts(c.Loop)
-	}
-	a.stmts(c.Do)
-}
-
-func (a *analyzer) assigns(list []*syntax.Assign) {
-	for _, as := range list {
-		a.wordSubsts(as.Value)
-		if as.Array != nil {
-			a.nodeSubsts(as.Array)
-		}
+		return unknownStatus
 	}
 }
 
@@ -182,14 +167,16 @@ func (a *analyzer) substitution(list []*syntax.Stmt) {
 	saved, savedIO := a.ctx, a.io
 	a.ctx.Substitution = true
 	a.io = nil
-	a.stmts(list)
+	a.isolated(func() { a.stmts(list) })
 	a.ctx, a.io = saved, savedIO
 }
 
-// arg is one word of a command with its place in the text.
+// arg is one word of a command with its place in the text, and the places where a variable it
+// needs stopped being fixed.
 type arg struct {
 	Value
-	span Span
+	span    Span
+	origins []origin
 }
 
 func (a *analyzer) span(n syntax.Node) Span {
@@ -201,38 +188,57 @@ func (a *analyzer) raw(n syntax.Node) string {
 	return a.src[s.Start:s.End]
 }
 
-func (a *analyzer) arg(w *syntax.Word) arg {
-	return arg{Value: a.value(w), span: a.span(w)}
+// args are the words of a command after the shell has split and expanded them.
+func (a *analyzer) args(words []*syntax.Word) []arg {
+	out := make([]arg, 0, len(words))
+	for _, w := range words {
+		span, origins := a.span(w), a.origins(w)
+		for _, v := range a.fields(w) {
+			out = append(out, arg{Value: v, span: span, origins: origins})
+		}
+	}
+	return out
 }
 
-func (a *analyzer) call(c *syntax.CallExpr) {
+func (a *analyzer) call(c *syntax.CallExpr) status {
 	if len(c.Args) == 0 {
-		a.assigns(c.Assigns)
-		return
+		return a.assigns(c.Assigns)
 	}
-	args := make([]arg, 0, len(c.Args))
-	for _, w := range c.Args {
-		args = append(args, a.arg(w))
+	args := a.args(c.Args)
+	if len(args) == 0 {
+		a.callSubsts(c)
+		return unknownStatus
 	}
 	if a.callFunction(args[0]) {
 		a.callSubsts(c)
-		return
+		return unknownStatus
 	}
+	result, silent := a.builtin(args)
+	if !silent {
+		a.emit(c, args)
+	}
+	a.callSubsts(c)
+	return result
+}
+
+func (a *analyzer) emit(c *syntax.CallExpr, args []arg) {
 	b := newBuilder(a, c, args)
 	for _, as := range c.Assigns {
+		value := Value{Kind: Literal}
 		if as.Value != nil {
-			b.exec.Env[as.Name.Value] = a.value(as.Value)
-		} else {
-			b.exec.Env[as.Name.Value] = Value{Kind: Literal}
+			value = a.single(as.Value)
 		}
+		b.exec.Env[as.Name.Value] = value
 	}
 	b.command(args)
 	a.out = append(a.out, b.finish())
-	a.callSubsts(c)
+	a.steps++
 }
 
 func (a *analyzer) callSubsts(c *syntax.CallExpr) {
-	a.assigns(c.Assigns)
+	for _, as := range c.Assigns {
+		a.wordSubsts(as.Value)
+	}
 	for _, w := range c.Args {
 		a.wordSubsts(w)
 	}
@@ -287,7 +293,7 @@ func (b *builder) redirect(r *syntax.Redirect) {
 	if r.Word == nil {
 		return
 	}
-	v := b.a.value(r.Word)
+	v := b.a.single(r.Word)
 	switch r.Op {
 	case syntax.RdrOut, syntax.RdrClob, syntax.RdrAll, syntax.RdrAllClob:
 		b.exec.IO.Writes = append(b.exec.IO.Writes, v)
@@ -303,15 +309,22 @@ func (b *builder) redirect(r *syntax.Redirect) {
 	}
 }
 
-func (b *builder) reason(code ReasonCode, at Place, v arg) {
-	b.exec.Reasons = append(b.exec.Reasons, Reason{Code: code, Span: v.span, Text: b.a.src[v.span.Start:v.span.End], At: at})
+func (b *builder) text(s Span) string { return b.a.src[s.Start:s.End] }
+
+// reason records why the execution is not exact. The places where a needed variable stopped
+// being fixed come first, because they come first in the text.
+func (b *builder) reason(code ReasonCode, at Place, v arg) *Reason {
+	for _, o := range v.origins {
+		b.exec.Reasons = append(b.exec.Reasons, Reason{Code: o.code, Span: o.span, Text: b.text(o.span), At: AtCondition})
+	}
+	b.exec.Reasons = append(b.exec.Reasons, Reason{Code: code, Span: v.span, Text: b.text(v.span), At: at})
+	return &b.exec.Reasons[len(b.exec.Reasons)-1]
 }
 
 func (b *builder) operand(v arg) {
 	if v.Kind == DynamicValue {
 		index := len(b.exec.Operands)
-		b.reason(DynamicWord, AtOperand, v)
-		b.exec.Reasons[len(b.exec.Reasons)-1].Index = &index
+		b.reason(DynamicWord, AtOperand, v).Index = &index
 	}
 	b.exec.Operands = append(b.exec.Operands, v.Value)
 }

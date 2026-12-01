@@ -14,7 +14,7 @@ import (
 
 // corpusGroup is the task group of openspec/changes/go-analyze/tasks.md the code has reached.
 // A row of testdata/corpus.jsonl is active when its "since" is not above it.
-const corpusGroup = 2
+const corpusGroup = 3
 
 type wantExec struct {
 	Program     *string             `json:"program"`

@@ -32,18 +32,19 @@ line names its files and its proof.
 
 ## 3. What the text fixes
 
-- [ ] 3.1 Measure first: does `expand` with an environment built only from `Options.Vars` read
+- [x] 3.1 Measure first: does `expand` with an environment built only from `Options.Vars` read
       anything else. Proof: a test that sets `HOME` and `PATH` in the process and gets the same
       result; the finding is written into design.md if it differs from the assumption.
-- [ ] 3.2 `resolve.go`: assignments, expansions of known values, brace expansion, the
+- [x] 3.2 `resolve.go`: assignments, expansions of known values, brace expansion, the
       known-state flag and each of its drop conditions. Blocked by 2.2. Proof: rows of "What the
       text fixes is resolved" and "The call is pure".
-- [ ] 3.3 Loops over literal lists, constant conditions, the step limit. Proof: the `for` row, the
+- [x] 3.3 Loops over literal lists, constant conditions, the step limit. Proof: the `for` row, the
       `if true` row, the `while true` row.
-- [ ] 3.4 Fuzz target two: every simple command of a parsed text is inside some execution's span,
-      and the analysis is never more certain than a row allows against the always-dropped
-      reference. Proof: 20000 runs clean.
-- [ ] 3.5 Decide by measurement whether `interp` is needed at all for `test` and arithmetic, or
+- [x] 3.4 Fuzz target two, invariants (design.md says why not coverage): two calls give the same
+      result, a reason exists exactly when the execution is not exact, an execution invents no
+      word, only an opaque execution has no program. Proof: 100000 runs clean after the fix of
+      the crash it found on `()0`.
+- [x] 3.5 Decide by measurement whether `interp` is needed at all for `test` and arithmetic, or
       whether `expand` and a small evaluator cover the rows. Proof: `go list -deps .` before and
       after; the choice and the count of indirect modules written into design.md.
 

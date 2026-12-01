@@ -147,6 +147,40 @@ repository: `mvdan.cc/sh/v3` in the `library` allow-list, the `library-tests` ru
 printing) for the library's non-test files. `processor/` is excluded from these rules by path and
 named in a comment as belonging to the frozen package.
 
+### What applying group 3 fixed
+
+Measured or decided while the state was written. Each replaces the sentence above it that says
+otherwise.
+
+- **Knowledge is kept per variable, not as one flag.** A variable is known, or it is not. When a
+  part of the text that may not run assigns it, or a loop whose runs the text does not fix, the
+  variable stops being known and remembers where: that place becomes a `state-unknown` reason on
+  every execution that needs the variable later. One flag for the whole text would make
+  `X=a; make && Y=b; echo $X` dynamic, although nothing touched `X`.
+- **`interp` is not imported.** `expand` does the expansion of words, and the status of `test` and
+  `[` is a function of thirty lines for the forms the text can fix: one string, `-z`, `-n`, `=`,
+  `==`, `!=`. `go list -deps .` shows `syntax`, `expand`, `pattern` and `fileutil` of
+  `mvdan.cc/sh/v3` and no `golang.org/x` module. Arithmetic is not evaluated; a word with `$((…))`
+  is dynamic.
+- **`expand` reads only the environment it is given.** The test `TestEnvironmentIsNotRead` sets
+  `HOME`, a plain variable and `IFS` in the process and gets a byte-identical result.
+- **`true`, `false` and `:` are not executions.** They change nothing outside the shell, and a
+  condition made of them is what the text fixes. Every other builtin is reported.
+- **A branch the text fixes as not taken is not reported.** `true || rm x` reports nothing. This is
+  the same rule that makes `if true; then X=ls; fi` exact.
+- **A `while` or `until` body is reported once.** Its number of runs is not something the text
+  fixes, also for `while true`. What the body assigns is not known inside it or after it. Only a
+  `for` over a list the text fixes is followed item by item, and the step limit of 10 000
+  executions applies there.
+- **A pattern is not expanded.** A word with an unquoted `*`, `?` or closed `[` depends on the
+  files of a directory, so it is dynamic. The same holds for an unquoted variable whose value
+  holds one.
+- **The second fuzz target checks invariants, not coverage.** "Every simple command is inside
+  some execution" is false by the rule above about branches not taken. The target checks instead:
+  two calls give the same result, a reason exists exactly when the execution is not exact, an
+  execution invents no word, and only an opaque execution has no program. Its first run found a
+  crash on `()0`, a function without a name; the input is kept under `testdata/fuzz/`.
+
 ## Risks / Trade-offs
 
 - **The known-state flag is the heart and the easiest place to be wrong in the unsafe direction.**
