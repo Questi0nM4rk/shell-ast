@@ -31,18 +31,36 @@ type origin struct {
 // state is what the text has fixed so far: the variables whose values are known, and for a
 // variable that was known and no longer is, where that ended.
 type state struct {
-	vars map[string]string
-	lost map[string]origin
+	vars    map[string]string
+	lost    map[string]origin
+	funcs   map[string]function
+	aliases map[string]bool
+	// ifs: IFS was assigned or may have been, so the default field splitting does not hold.
+	ifs bool
+	// options: set or shopt ran, so a pipeline may fail on any part and its last part may run
+	// in the shell of the text.
+	options bool
+	// nameref: a name reference exists, so an assignment may reach another variable.
+	nameref bool
+}
+
+// function is a function the text defines. It is unsure when the definition may not have run.
+type function struct {
+	decl   *syntax.FuncDecl
+	unsure bool
 }
 
 func newState(vars map[string]string) state {
-	s := state{vars: map[string]string{}, lost: map[string]origin{}}
+	s := state{vars: map[string]string{}, lost: map[string]origin{}, funcs: map[string]function{}, aliases: map[string]bool{}}
 	maps.Copy(s.vars, vars)
+	_, s.ifs = vars["IFS"]
 	return s
 }
 
 func (s state) clone() state {
-	return state{vars: maps.Clone(s.vars), lost: maps.Clone(s.lost)}
+	c := s
+	c.vars, c.lost, c.funcs, c.aliases = maps.Clone(s.vars), maps.Clone(s.lost), maps.Clone(s.funcs), maps.Clone(s.aliases)
+	return c
 }
 
 func (s state) set(name, value string) {
@@ -65,6 +83,17 @@ func (s state) lose(names []string, at origin) {
 func (s state) forgetAll() {
 	clear(s.vars)
 	clear(s.lost)
+}
+
+// restore gives a variable back the value it had in an earlier state.
+func (s state) restore(name string, from state) {
+	s.forget(name)
+	if value, ok := from.vars[name]; ok {
+		s.vars[name] = value
+	}
+	if at, ok := from.lost[name]; ok {
+		s.lost[name] = at
+	}
 }
 
 // assigned lists the variables a part of the text may give a value to.
@@ -113,15 +142,29 @@ func stmtNodes(list []*syntax.Stmt) []syntax.Node {
 // maybe walks statements that may or may not run. What they assign is not known afterwards.
 func (a *analyzer) maybe(list []*syntax.Stmt, at origin) {
 	a.stmts(list)
-	a.st.lose(assigned(stmtNodes(list)...), at)
+	a.uncertain(stmtNodes(list), at)
+}
+
+// uncertain records that a part of the text may or may not have run: what it assigns is not
+// known, and a function it defines may or may not be the one a later command names.
+func (a *analyzer) uncertain(nodes []syntax.Node, at origin, more ...string) {
+	names := append(assigned(nodes...), more...)
+	for _, name := range names {
+		if name == "IFS" {
+			a.st.ifs = true
+		}
+	}
+	a.st.lose(names, at)
+	for _, decl := range declared(nodes...) {
+		a.st.funcs[decl.Name.Value] = function{decl: decl, unsure: true}
+	}
 }
 
 // repeated walks a loop body whose number of runs the text does not fix.
 func (a *analyzer) repeated(body []*syntax.Stmt, at origin, more ...string) {
-	names := append(assigned(stmtNodes(body)...), more...)
-	a.st.lose(names, at)
+	a.uncertain(stmtNodes(body), at, more...)
 	a.stmts(body)
-	a.st.lose(names, at)
+	a.uncertain(stmtNodes(body), at, more...)
 }
 
 // originOf is the place of a node, as the reason of a later execution will name it.
@@ -180,11 +223,13 @@ func (a *analyzer) forClause(c *syntax.ForClause) status {
 	loop, ok := c.Loop.(*syntax.WordIter)
 	if !ok {
 		a.nodeSubsts(c.Loop)
-		a.repeated(c.Do, a.originOf(StateUnknown, c.Loop))
+		a.repeated(c.Do, a.originOf(StateUnknown, c.Loop), arithmeticNames(c.Loop)...)
 		return unknownStatus
 	}
 	items, fixed := a.items(loop)
-	if !fixed {
+	// Without "in", the loop runs over the positional parameters, which the text does not hold.
+	// A body that leaves the loop on its own does not run once per item.
+	if !fixed || !loop.InPos.IsValid() || controlsLoop(c.Do) {
 		a.repeated(c.Do, a.originOf(StateUnknown, loop), loop.Name.Value)
 		return unknownStatus
 	}
@@ -202,16 +247,16 @@ func (a *analyzer) forClause(c *syntax.ForClause) status {
 // items are the values a for loop runs over, when the text fixes all of them.
 func (a *analyzer) items(loop *syntax.WordIter) ([]string, bool) {
 	var items []string
+	fixed := true
 	for _, w := range loop.Items {
 		a.wordSubsts(w)
 		for _, v := range a.fields(w) {
-			if v.Kind != Literal {
-				return nil, false
-			}
+			fixed = fixed && v.Kind == Literal
 			items = append(items, v.Text)
 		}
+		a.effects(w)
 	}
-	return items, true
+	return items, fixed
 }
 
 func (a *analyzer) binary(c *syntax.BinaryCmd) status {
@@ -222,6 +267,10 @@ func (a *analyzer) binary(c *syntax.BinaryCmd) status {
 		var last status
 		a.isolated(func() { last = a.stmt(c.Y) })
 		a.ctx = saved
+		if a.st.options {
+			a.uncertain([]syntax.Node{c.Y}, a.originOf(StateUnknown, c))
+			return unknownStatus
+		}
 		return last
 	}
 	left := a.stmt(c.X)
@@ -252,25 +301,37 @@ func (a *analyzer) assign(as *syntax.Assign) status {
 	if as.Naked {
 		return okStatus
 	}
-	if as.Array != nil || as.Index != nil {
+	if name == "IFS" {
+		a.st.ifs = true
+	}
+	switch {
+	case a.st.nameref:
+		a.st.forgetAll()
+		return unknownStatus
+	case as.Array != nil, as.Index != nil:
 		a.st.forget(name)
 		return okStatus
 	}
+	return a.store(name, as)
+}
+
+// store sets a variable to the value of a plain assignment, when the text fixes that value.
+func (a *analyzer) store(name string, as *syntax.Assign) status {
 	value := Value{Kind: Literal}
 	if as.Value != nil {
 		value = a.single(as.Value)
 	}
 	old, had := a.st.vars[name]
 	switch {
-	case value.Kind != Literal, as.Append && !had:
+	case value.Kind != Literal:
+		a.st.forget(name)
+		return unknownStatus
+	case as.Append && !had:
 		a.st.forget(name)
 	case as.Append:
 		a.st.set(name, old+value.Text)
 	default:
 		a.st.set(name, value.Text)
-	}
-	if value.Kind != Literal {
-		return unknownStatus
 	}
 	return okStatus
 }
@@ -282,35 +343,14 @@ func (a *analyzer) assigns(list []*syntax.Assign) status {
 		if as.Array != nil {
 			a.nodeSubsts(as.Array)
 		}
+		if as.Index != nil {
+			a.nodeSubsts(as.Index)
+		}
 		if st := a.assign(as); !st.known {
 			result = unknownStatus
 		}
 	}
 	return result
-}
-
-// builtin applies what a shell builtin does to the state, and gives its status when the text
-// fixes it. The second result says that the builtin is one that changes nothing outside the
-// shell and is not reported as an execution.
-func (a *analyzer) builtin(args []arg) (status, bool) {
-	if args[0].Kind != Literal {
-		return unknownStatus, false
-	}
-	switch args[0].Text {
-	case "true", ":":
-		return okStatus, true
-	case "false":
-		return failStatus, true
-	case "test", "[":
-		return evalTest(args), false
-	case "read", "unset":
-		for _, v := range args[1:] {
-			a.st.forget(v.Text)
-		}
-	case "source", ".":
-		a.st.forgetAll()
-	}
-	return unknownStatus, false
 }
 
 // evalTest gives the status of test or [ for the few forms the text can fix: one string, a

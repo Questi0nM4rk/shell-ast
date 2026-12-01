@@ -42,6 +42,11 @@ type Runs struct {
 	Split string `json:"split,omitempty"`
 	// Appends: the program adds operands it reads from standard input, as xargs does.
 	Appends bool `json:"appends,omitempty"`
+	// Default is the command the program runs when it is given none, as xargs runs echo.
+	Default string `json:"default,omitempty"`
+	// Inline: the command runs in the shell of the text, so a shell builtin is one. Without it
+	// the command is a program: neither a function nor a builtin of the text's shell.
+	Inline bool `json:"inline,omitempty"`
 	// Placeholder lists the options whose value is replaced inside the command by input.
 	Placeholder []string `json:"placeholder,omitempty"`
 	// Starts lists the words that begin a clause, for RunsClauses.

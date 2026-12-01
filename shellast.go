@@ -3,8 +3,6 @@
 // says so, with a code and the place. It runs nothing and decides nothing.
 package shellast
 
-import "mvdan.cc/sh/v3/syntax"
-
 // Shells lists the shell names a call accepts.
 func Shells() []string { return []string{"bash", "posix"} }
 
@@ -20,7 +18,7 @@ func Analyze(text string, opts Options) ([]Execution, error) {
 	}
 	a := &analyzer{
 		src: text, shell: opts.Shell, posix: opts.Shell == "posix", out: []Execution{},
-		funcs: map[string]*syntax.FuncDecl{}, st: newState(opts.Vars), specs: specs,
+		st: newState(opts.Vars), specs: specs,
 	}
 	a.stmts(file.Stmts)
 	return a.out, nil

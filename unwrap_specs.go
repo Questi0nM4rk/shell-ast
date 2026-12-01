@@ -5,7 +5,8 @@ package shellast
 var wrapperRuns = map[string]Runs{
 	"sudo": {
 		Kind: RunsRest, RunAs: "user", Dir: "chdir", Shell: []string{"shell", "login"},
-		Nothing: []string{"help", "version", "list", "validate", "edit", "remove-timestamp", "reset-timestamp"},
+		// With a command, -k only drops the cached credentials and the command still runs.
+		Nothing: []string{"help", "version", "list", "validate", "edit", "remove-timestamp"},
 	},
 	"env": {
 		Kind: RunsRest, Assignments: true, Split: "split-string", Unset: "unset", Dir: "chdir",
@@ -19,8 +20,8 @@ var wrapperRuns = map[string]Runs{
 	"setsid":  {Kind: RunsRest, Nothing: []string{"help", "version"}},
 	"chroot":  {Kind: RunsRest, Skip: 1, Nothing: []string{"help", "version"}},
 	"xargs": {
-		Kind: RunsRest, Appends: true, Placeholder: []string{"I", "replace"},
-		Nothing: []string{"help", "version", "show-limits"},
+		Kind: RunsRest, Appends: true, Default: "echo", Placeholder: []string{"I", "replace"},
+		Nothing: []string{"help", "version"},
 	},
 }
 
@@ -79,12 +80,12 @@ var shellSpecs = []Spec{shell("sh"), shell("bash"), shell("dash"), shell("ash")}
 // plainWrappers are the builtins and programs that run a command and have few options.
 var plainWrappers = []Spec{
 	{Program: "eval", Dialect: POSIX, Runs: &Runs{Kind: RunsScript, Join: true}},
-	{Program: "builtin", Dialect: POSIX, Runs: &Runs{Kind: RunsRest}},
+	{Program: "builtin", Dialect: POSIX, Runs: &Runs{Kind: RunsRest, Inline: true}},
 	{
 		Program: "command", Dialect: POSIX,
 		Options: []OptionSpec{{ID: "p", Short: []string{"p"}}, {ID: "v", Short: []string{"v"}}, {ID: "V", Short: []string{"V"}}},
 		// command -v and -V say where a command is and run nothing.
-		Runs: &Runs{Kind: RunsRest, Nothing: []string{"v", "V"}},
+		Runs: &Runs{Kind: RunsRest, Inline: true, Nothing: []string{"v", "V"}},
 	},
 	{
 		Program: "exec", Dialect: POSIX,

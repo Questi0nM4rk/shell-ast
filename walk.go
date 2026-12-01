@@ -22,7 +22,6 @@ type analyzer struct {
 	out   []Execution
 	ctx   Context
 	io    []*syntax.Redirect
-	funcs map[string]*syntax.FuncDecl
 	depth int
 	steps int
 	st    state
@@ -86,6 +85,10 @@ func (a *analyzer) stmt(s *syntax.Stmt) status {
 		a.wordSubsts(r.Hdoc)
 	}
 	a.ctx, a.io = saved, savedIO
+	if len(s.Redirs) > 0 {
+		// A redirect can fail, and then the command does not run with the status the text shows.
+		return unknownStatus
+	}
 	if s.Negated && result.known {
 		result.ok = !result.ok
 	}
@@ -106,7 +109,12 @@ func (a *analyzer) cmd(c syntax.Command) status {
 		return a.forClause(c)
 	case *syntax.CaseClause:
 		a.wordSubsts(c.Word)
+		a.effects(c.Word)
 		for _, item := range c.Items {
+			for _, pattern := range item.Patterns {
+				a.wordSubsts(pattern)
+				a.effects(pattern)
+			}
 			a.maybe(item.Stmts, a.originOf(StateUnknown, c.Word))
 		}
 		return unknownStatus
@@ -128,7 +136,7 @@ func (a *analyzer) otherCmd(c syntax.Command) status {
 		return a.stmts(c.Stmts)
 	case *syntax.FuncDecl:
 		if c.Name != nil && c.Body != nil {
-			a.funcs[c.Name.Value] = c
+			a.st.funcs[c.Name.Value] = function{decl: c}
 		}
 		return okStatus
 	case *syntax.TimeClause:
@@ -140,9 +148,10 @@ func (a *analyzer) otherCmd(c syntax.Command) status {
 		a.isolated(func() { a.stmt(c.Stmt) })
 		return okStatus
 	case *syntax.DeclClause:
-		return a.assigns(c.Args)
+		return a.declare(c)
 	default:
 		a.nodeSubsts(c)
+		a.effects(c)
 		return unknownStatus
 	}
 }
@@ -210,6 +219,7 @@ func (a *analyzer) args(words []*syntax.Word) []arg {
 		for _, v := range a.fields(w) {
 			out = append(out, arg{Value: v, span: span, raw: raw, origins: origins})
 		}
+		a.effects(w)
 	}
 	return out
 }
@@ -220,12 +230,43 @@ func (a *analyzer) call(c *syntax.CallExpr) status {
 	}
 	args := a.args(c.Args)
 	if len(args) == 0 {
+		// Every word expanded to nothing: the assignments are the whole command and stay.
 		a.callSubsts(c)
+		a.assigns(c.Assigns)
 		return unknownStatus
 	}
-	result := a.run(a.span(c), a.prefix(c), args)
-	a.callSubsts(c)
+	// A command is reported before the substitutions in its words, as the text has them. The
+	// body of a function is the exception: it can change what the substitutions would see, and
+	// they run before it.
+	_, isFunction := a.st.funcs[args[0].Text]
+	isFunction = isFunction && args[0].Kind == Literal
+	if isFunction {
+		a.callSubsts(c)
+	}
+	result := a.run(a.span(c), a.prefix(c), args, inShell)
+	if !isFunction {
+		a.callSubsts(c)
+	}
+	a.kept(c, args[0])
 	return result
+}
+
+// kept applies the assignments before a command when they outlive it: before a POSIX special
+// builtin, and possibly before a word that may expand to nothing.
+func (a *analyzer) kept(c *syntax.CallExpr, program arg) {
+	if len(c.Assigns) == 0 {
+		return
+	}
+	names := make([]syntax.Node, 0, len(c.Assigns))
+	for _, as := range c.Assigns {
+		names = append(names, as)
+	}
+	switch {
+	case program.Kind != Literal:
+		a.uncertain(names, origin{code: StateUnknown, span: program.span, text: program.raw})
+	case a.posix && specialBuiltins[program.Text]:
+		a.assigns(c.Assigns)
+	}
 }
 
 // prefix is the variables a command sets for itself alone.
@@ -241,13 +282,28 @@ func (a *analyzer) prefix(c *syntax.CallExpr) map[string]Value {
 	return env
 }
 
+// dispatch says how a command is looked up.
+type dispatch int
+
+const (
+	// inShell: the shell of the text runs the command: a function, a builtin or a program.
+	inShell dispatch = iota
+	// noFunctions: a builtin or a program, as `command` and `builtin` look it up.
+	noFunctions
+	// external: a program only, as a wrapper such as env or sudo runs it.
+	external
+)
+
 // run reports one command given as words: a function body, a builtin, the command a wrapper
 // runs, or the command itself.
-func (a *analyzer) run(span Span, env map[string]Value, args []arg) status {
-	if a.callFunction(args[0]) {
+func (a *analyzer) run(span Span, env map[string]Value, args []arg, how dispatch) status {
+	if how == inShell && a.replaced(span, env, args) {
 		return unknownStatus
 	}
-	result, silent := a.builtin(args)
+	result, silent := unknownStatus, false
+	if how != external {
+		result, silent = a.builtin(args)
+	}
 	if silent {
 		return result
 	}
@@ -259,6 +315,24 @@ func (a *analyzer) run(span Span, env map[string]Value, args []arg) status {
 	b.command(args)
 	a.emit(b)
 	return result
+}
+
+// replaced handles a command name that the shell does not look up as a program: an alias, whose
+// text this package does not expand, and a function the text defines.
+func (a *analyzer) replaced(span Span, env map[string]Value, args []arg) bool {
+	if args[0].Kind != Literal {
+		return false
+	}
+	fn, isFunction := a.st.funcs[args[0].Text]
+	switch {
+	case a.st.aliases[args[0].Text], isFunction && (fn.unsure || a.depth >= maxFunctionDepth):
+		a.opaque(span, env, args, StateUnknown, AtProgram, args[0])
+	case isFunction:
+		a.callFunction(fn, env)
+	default:
+		return false
+	}
+	return true
 }
 
 func (a *analyzer) emit(b *builder) {
@@ -280,19 +354,52 @@ func (a *analyzer) callSubsts(c *syntax.CallExpr) {
 	}
 }
 
-// callFunction walks the body of a function defined earlier in the text when the command names it.
-func (a *analyzer) callFunction(name arg) bool {
-	decl, ok := a.funcs[name.Text]
-	if !ok || name.Kind != Literal || a.depth >= maxFunctionDepth {
-		return false
+// callFunction walks the body of a function the text defines. The variables set before the call
+// hold inside it, and what the body declares local does not reach the caller.
+func (a *analyzer) callFunction(fn function, env map[string]Value) {
+	before := a.st.clone()
+	scoped := locals(fn.decl.Body)
+	for name, value := range env {
+		scoped = append(scoped, name)
+		if value.Kind == Literal {
+			a.st.set(name, value.Text)
+		} else {
+			a.forget(name)
+		}
 	}
 	saved := a.ctx
 	a.ctx.Function = true
 	a.depth++
-	a.stmt(decl.Body)
+	a.stmt(fn.decl.Body)
 	a.depth--
 	a.ctx = saved
-	return true
+	for _, name := range scoped {
+		a.st.restore(name, before)
+	}
+}
+
+// declare handles declare, local, export, readonly and typeset. An attribute changes what an
+// assignment stores, and a name reference changes which variable it reaches.
+func (a *analyzer) declare(c *syntax.DeclClause) status {
+	attributes := ""
+	for _, as := range c.Args {
+		if as.Naked && as.Name == nil && as.Value != nil {
+			attributes += as.Value.Lit()
+		}
+	}
+	if strings.ContainsAny(attributes, "n") {
+		a.st.nameref = true
+	}
+	if !strings.ContainsAny(attributes, "inaAluc") {
+		return a.assigns(c.Args)
+	}
+	for _, as := range c.Args {
+		a.wordSubsts(as.Value)
+		if as.Name != nil {
+			a.forget(as.Name.Value)
+		}
+	}
+	return unknownStatus
 }
 
 // builder collects one execution.

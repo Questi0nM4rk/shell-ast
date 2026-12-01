@@ -228,6 +228,47 @@ otherwise.
 - **Measured.** One call of the binary on `rm -rf build`: about 3 ms (10 calls in 33 ms). The
   binary is 5.6 MB. The benchmark over the corpus is in `fuzz_test.go`.
 
+### What the review found
+
+A strict review tried 168 texts against the bash manual and reported 23 places where the report
+disagreed with the shell. Every one was reproduced with the binary before it was changed, and each
+is now one or more rows of the corpus (ids `v-…` and `r-tilde-…`, 52 rows). The rule used for the
+fixes: where the shell's behaviour is not modelled, the report says "not fixed" instead of
+modelling it halfway.
+
+| What was wrong | What holds now |
+| --- | --- |
+| A tilde that names a user was resolved from the machine's accounts, also when brace expansion or a default inside `${…}` uncovered it | Such a word is dynamic. Only a leading `~` or `~/` with `HOME` given is resolved |
+| A word of a wrapper's own part that may expand to nothing (`env -u $N echo printf`) moved the command without notice | The nested execution is opaque |
+| A function defined in a subshell, in a branch that may not run, or removed by `unset -f` was still called | Functions are part of the state: they follow subshells, a definition that may not have run makes a call opaque, `unset -f` removes it |
+| `command`, `env` and the other wrappers called a function of the text | A wrapper runs a program. `command` and `builtin` run a builtin or a program |
+| `env -S` read the words after the string before it split the string | The words take the place of the option and the whole line is read again, also for a second `-S` |
+| `env -` and `env 'x-y=z' cmd` took the wrong word as the command | A lone dash and every `NAME=VALUE` word belong to env |
+| A word of `find` the text does not fix could be `-exec` | It gives an opaque execution, unless it is one quoted word with nothing after it that could end a clause |
+| `for X; do` dropped its body | Without `in` the loop runs over the positional parameters: the body is reported once, its variable unknown |
+| A substitution was not reported after an unknown item of a `for` list, in a `case` pattern, in an array index | Substitutions are visited in every position that is evaluated |
+| `xargs` with `--show-limits`, with no command, and before a wrapper without a command | The command still runs; the default is `echo`; the wrapper is opaque |
+| `sudo -k cmd` reported no command | `-k` ends the run only without a command |
+| A redirect on `:` or `true` left the status known | A command with a redirect has no fixed status |
+| `set -o pipefail` and `shopt -s lastpipe` were ignored | After `set` or `shopt`, the status of a pipeline is unknown and what its last part assigns is unknown |
+| A command named like an alias was looked up as a program | It is opaque |
+| A loop with `break` ran once per item | A body that holds `break`, `continue`, `return` or `exit` is reported once, its assignments unknown |
+| `${X:=v}` and arithmetic did not change the state | The variable is unknown from that word on |
+| `local`, an assignment before a function call, and the substitutions of a call used the wrong scope | Locals and prefix assignments are restored after the call; the substitutions of a call are walked before its body |
+| `read` without a name, `printf -v`, `declare -i`, `declare -n`, `cd` left stale values | Each makes what it writes unknown; a name reference makes every later assignment forget everything |
+| An assignment before a word that expands to nothing was dropped; in POSIX also before a special builtin | It stays when every word expands to nothing and before a POSIX special builtin, and is unknown before a word that may expand to nothing |
+| A changed or unknown `IFS` was treated as the default, and an empty field was lost | Once `IFS` is assigned, an unquoted expansion is dynamic |
+| A backslash in an assignment, a quoted default and a quoted pattern were read wrong | Each makes the word dynamic |
+| `${#X}` counted characters for a value with bytes outside ASCII | An expansion that does more than give the value is dynamic for such a value |
+| A `+` ended a `find` clause anywhere; `xargs -i` without a value replaced nothing | A `+` ends a clause only after `{}`; `-i` without a value replaces `{}` |
+
+Two things follow for the design. First, the corpus and the fuzz targets did not find any of
+these: the fuzz checks invariants, not agreement with a shell. A row is only as good as the person
+who thought of its text, so a review by a reader who tries to break the report stays part of every
+change here. Second, several fixes trade precision for truth: `find "$D" -exec …`, a `for` with
+`break`, and everything after `shopt` are now less exact than before. That is the intended
+direction; a later change can model one of them when a real command needs it.
+
 ## Risks / Trade-offs
 
 - **The known-state flag is the heart and the easiest place to be wrong in the unsafe direction.**

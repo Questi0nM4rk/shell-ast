@@ -2,14 +2,9 @@ package shellast
 
 import (
 	"path"
-	"regexp"
 	"slices"
 	"strings"
-
-	"mvdan.cc/sh/v3/syntax"
 )
-
-var assignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 
 // wrapperSpec finds the spec of a program that runs another command.
 func (a *analyzer) wrapperSpec(program arg) (Spec, bool) {
@@ -25,32 +20,42 @@ type head struct {
 	b    *builder
 	spec Spec
 	args []arg
-	rest int              // index in args of the first word of the command, or len(args)
-	env  map[string]Value // NAME=VALUE words before the command
-	last map[string]arg   // the word that gave each option its last value
+	rest int               // index in args of the first word of the command, or len(args)
+	env  map[string]Value  // NAME=VALUE words before the command
+	last map[string]arg    // the word that gave each option its last value
+	at   map[string][2]int // for each option, the range of args its last use took
+	// unsure: a word of the wrapper's own part is not fixed by the text, so the place where its
+	// command starts is not known. Such a word may expand to nothing or to several words.
+	unsure bool
 }
 
 func (a *analyzer) readHead(span Span, env map[string]Value, spec Spec, args []arg) *head {
-	h := &head{spec: spec, args: args, rest: len(args), env: map[string]Value{}, last: map[string]arg{}}
+	h := &head{
+		spec: spec, args: args, rest: len(args),
+		env: map[string]Value{}, last: map[string]arg{}, at: map[string][2]int{},
+	}
 	h.b = newBuilder(a, span, env, args)
 	h.b.exec.Program = path.Base(args[0].Text)
 	w := &words{b: h.b, spec: spec, args: args[1:], head: h}
 	for w.i = 0; w.i < len(w.args); w.i++ {
+		w.start = w.i
 		w.word(w.args[w.i])
 	}
 	return h
 }
 
-// command is called for each operand of a wrapper. It reports whether the operand is still the
+// own is called for each operand of a wrapper. It reports whether the operand is still the
 // wrapper's own: an operand to skip or an assignment. The first other operand starts the command.
 func (h *head) own(w *words, v arg) bool {
 	r := h.spec.Runs
-	if r.Assignments && v.Kind == Literal && assignment.MatchString(v.Text) {
-		name, value, _ := strings.Cut(v.Text, "=")
-		h.env[name] = Value{Kind: Literal, Text: value}
+	if r.Assignments && v.Kind == Literal && (v.Text == "-" || strings.Index(v.Text, "=") > 0) {
+		if name, value, isAssignment := strings.Cut(v.Text, "="); isAssignment {
+			h.env[name] = Value{Kind: Literal, Text: value}
+		}
 		return true
 	}
 	if len(h.b.exec.Operands) < r.Skip {
+		h.unsure = h.unsure || v.Kind != Literal
 		h.b.operand(v)
 		return true
 	}
@@ -68,10 +73,10 @@ func (h *head) has(ids ...string) bool {
 	return false
 }
 
-// broken reports whether the wrapper's own options could not be read, so the place where its
+// broken reports whether the wrapper's own part could not be read, so the place where its
 // command starts is not known.
 func (h *head) broken() bool {
-	return slices.ContainsFunc(h.b.exec.Reasons, func(r Reason) bool {
+	return h.unsure || slices.ContainsFunc(h.b.exec.Reasons, func(r Reason) bool {
 		return r.Code == UnknownOption || r.Code == AmbiguousAbbrev || r.Code == MissingValue
 	})
 }
@@ -128,6 +133,10 @@ func (a *analyzer) nested(span Span, env map[string]Value, spec Spec, args []arg
 	r := spec.Runs
 	via := h.via()
 	switch {
+	case h.has(r.Split):
+		// The program replaces the option by the words of its string and reads its arguments
+		// again, so nothing read after the option holds yet.
+		a.split(span, env, h)
 	case h.broken():
 		h.b.exec.Program = ""
 		h.b.exec.Via = append(h.b.exec.Via, via)
@@ -135,30 +144,55 @@ func (a *analyzer) nested(span Span, env map[string]Value, spec Spec, args []arg
 		a.emit(h.b)
 	case h.has(r.Nothing...):
 		a.emit(h.b)
-	case h.has(r.Split):
-		a.split(span, env, h)
 	case r.Kind == RunsScript || h.has(r.Shell...):
 		a.scriptOf(span, env, h, via)
 	case h.rest >= len(args):
-		a.emit(h.b)
+		a.alone(span, env, h, via)
 	default:
 		a.inner(span, h, via, args[h.rest:])
+	}
+}
+
+// alone handles a wrapper that was given no command.
+func (a *analyzer) alone(span Span, env map[string]Value, h *head, via Via) {
+	r := h.spec.Runs
+	switch {
+	case a.more != nil:
+		// Words from outside the text follow, and they would be the command.
+		a.more = nil
+		a.opaque(span, env, h.args, OpaqueScript, AtProgram, h.args[0])
+	case r.Default != "":
+		// The program runs a command of its own when given none, as xargs runs echo.
+		program := arg{Value: Value{Kind: Literal, Text: r.Default}, span: h.args[0].span, raw: h.args[0].raw}
+		a.inner(span, h, via, []arg{program})
+	default:
+		a.emit(h.b)
 	}
 }
 
 // inner reports the command a wrapper runs as words.
 func (a *analyzer) inner(span Span, h *head, via Via, command []arg) {
 	r := h.spec.Runs
+	marked := false
 	for _, id := range r.Placeholder {
-		if mark := h.value(id); mark != nil && mark.Text != "" {
-			command = replaced(command, mark.Text)
+		if !h.has(id) {
+			continue
 		}
+		mark := "{}"
+		if v := h.value(id); v != nil && v.Text != "" {
+			mark = v.Text
+		}
+		command, marked = replaced(command, mark), true
+	}
+	how := external
+	if r.Inline {
+		how = noFunctions
 	}
 	a.via = append(a.via, via)
-	if r.Appends && !h.has(r.Placeholder...) {
+	if r.Appends && !marked {
 		a.more = &h.args[0]
 	}
-	a.run(span, map[string]Value{}, command)
+	a.run(span, map[string]Value{}, command, how)
 	a.more = nil
 	a.via = a.via[:len(a.via)-1]
 }
@@ -175,9 +209,10 @@ func replaced(command []arg, mark string) []arg {
 }
 
 // split handles a wrapper that splits one string into words itself, as env -S does. The words
-// replace the option, and the wrapper reads the result again as its own arguments.
+// take the place of the option, and the wrapper reads the whole result again as its arguments.
 func (a *analyzer) split(span Span, env map[string]Value, h *head) {
-	from := h.last[h.spec.Runs.Split]
+	id := h.spec.Runs.Split
+	from, place := h.last[id], h.at[id]
 	words, ok := []Value(nil), false
 	if from.Kind == Literal {
 		words, ok = splitEnv(from.Text)
@@ -186,16 +221,12 @@ func (a *analyzer) split(span Span, env map[string]Value, h *head) {
 		a.opaque(span, env, h.args, OpaqueScript, AtScript, from)
 		return
 	}
-	again := []arg{h.args[0]}
+	again := slices.Clone(h.args[:place[0]])
 	for _, w := range words {
 		again = append(again, arg{Value: w, span: from.span, raw: from.raw})
 	}
-	again = append(again, h.args[h.rest:]...)
-	spec := h.spec
-	runs := *spec.Runs
-	runs.Split = ""
-	spec.Runs = &runs
-	a.nested(span, env, spec, again)
+	again = append(again, h.args[place[1]:]...)
+	a.unwrap(span, env, h.spec, again)
 }
 
 // scriptOf finds the script a wrapper hands to a shell and reports what it runs.
@@ -219,7 +250,7 @@ func (a *analyzer) scriptOf(span Span, env map[string]Value, h *head, via Via) {
 func (a *analyzer) unread(span Span, env map[string]Value, h *head, code ReasonCode, v arg) {
 	a.opaque(span, env, h.args, code, AtScript, v)
 	if !h.spec.Runs.Fresh {
-		a.st.forgetAll()
+		a.sourced(nil)
 	}
 }
 
@@ -273,22 +304,22 @@ func (a *analyzer) script(span Span, env map[string]Value, h *head, via Via, scr
 		a.unread(span, env, h, OpaqueScript, script)
 		return
 	}
-	src, outer, st, funcs := a.src, a.outer, a.st, a.funcs
+	src, outer, st := a.src, a.outer, a.st
 	a.src, a.outer = script.Text, &script.span
 	if h.spec.Runs.Fresh {
-		a.st, a.funcs = newState(nil), map[string]*syntax.FuncDecl{}
+		a.st = newState(nil)
 	}
 	a.via = append(a.via, via)
 	a.stmts(file.Stmts)
 	a.via = a.via[:len(a.via)-1]
 	a.src, a.outer = src, outer
 	if h.spec.Runs.Fresh {
-		a.st, a.funcs = st, funcs
+		a.st = st
 	}
 }
 
-// clauses reports a program whose commands stand between a start word and ; or +, as find does.
-// The program itself is reported too: it does work of its own.
+// clauses reports a program whose commands stand between a start word and a terminator, as find
+// does. The program itself is reported too: it does work of its own.
 func (a *analyzer) clauses(span Span, env map[string]Value, spec Spec, args []arg) {
 	b := newBuilder(a, span, env, args)
 	b.exec.Program = path.Base(args[0].Text)
@@ -296,24 +327,45 @@ func (a *analyzer) clauses(span Span, env map[string]Value, spec Spec, args []ar
 	a.emit(b)
 	via := Via{Program: b.exec.Program}
 	for i := 1; i < len(args); i++ {
-		if args[i].Kind != Literal || !slices.Contains(spec.Runs.Starts, args[i].Text) {
+		if args[i].Kind != Literal {
+			// A word the text does not fix may be a start word, or a whole clause. It is harmless
+			// only when it is one quoted word and nothing after it could end a clause.
+			if !oneWord(args[i]) || clauseEnd(args, i+1) < len(args) {
+				a.opaque(span, env, args, OpaqueScript, AtScript, args[i])
+			}
 			continue
 		}
-		end := i + 1
-		for end < len(args) && !terminator(args[end]) {
-			end++
+		if !slices.Contains(spec.Runs.Starts, args[i].Text) {
+			continue
 		}
+		end := clauseEnd(args, i+1)
 		if end == i+1 || end == len(args) {
 			a.opaque(span, env, args, OpaqueScript, AtScript, args[i])
 			return
 		}
 		a.via = append(a.via, via)
-		a.run(span, map[string]Value{}, replaced(args[i+1:end], "{}"))
+		a.run(span, map[string]Value{}, replaced(args[i+1:end], "{}"), external)
 		a.via = a.via[:len(a.via)-1]
 		i = end
 	}
 }
 
-func terminator(v arg) bool {
-	return v.Kind == Literal && (v.Text == ";" || v.Text == "+")
+// oneWord reports whether a word that the text does not fix is still exactly one word: it is
+// written inside double quotes from end to end.
+func oneWord(v arg) bool {
+	return len(v.raw) >= 2 && strings.HasPrefix(v.raw, `"`) && strings.HasSuffix(v.raw, `"`)
+}
+
+// clauseEnd is the index of the word that ends a clause that starts at from: a `;`, or a `+`
+// that follows `{}`. It is len(args) when the clause is not ended.
+func clauseEnd(args []arg, from int) int {
+	for i := from; i < len(args); i++ {
+		if args[i].Kind != Literal {
+			continue
+		}
+		if args[i].Text == ";" || (args[i].Text == "+" && i > from && args[i-1].raw == "{}") {
+			return i
+		}
+	}
+	return len(args)
 }

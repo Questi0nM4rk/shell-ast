@@ -5,18 +5,20 @@ import "strings"
 // words reads the words of a command against its spec: options under their canonical names,
 // subcommand words, operands.
 type words struct {
-	b    *builder
-	spec Spec
-	args []arg
-	i    int
-	done bool  // every later word is an operand
-	head *head // set while the own words of a wrapper are read
+	b     *builder
+	spec  Spec
+	args  []arg
+	i     int
+	done  bool  // every later word is an operand
+	head  *head // set while the own words of a wrapper are read
+	start int   // index of the word being read, before it took a value from the next one
 }
 
 // specified fills the words of a command whose program has a spec.
 func (b *builder) specified(spec Spec, args []arg) {
 	w := &words{b: b, spec: spec, args: args}
 	for w.i = 0; w.i < len(args); w.i++ {
+		w.start = w.i
 		w.word(args[w.i])
 	}
 }
@@ -69,6 +71,10 @@ func (w *words) next(opt OptionSpec, from arg) {
 	value := w.args[w.i]
 	if value.Kind != Literal {
 		w.b.reason(DynamicWord, AtOption, value)
+		if w.head != nil {
+			// The word may expand to nothing, and then the option takes the word after it.
+			w.head.unsure = true
+		}
 	}
 	w.value(opt, value)
 }
@@ -78,6 +84,7 @@ func (w *words) value(opt OptionSpec, v arg) {
 	w.b.option(opt.ID, v.Value)
 	if w.head != nil {
 		w.head.last[opt.ID] = v
+		w.head.at[opt.ID] = [2]int{w.start + 1, w.i + 2}
 	}
 }
 

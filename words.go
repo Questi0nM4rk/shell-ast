@@ -24,7 +24,8 @@ func (a *analyzer) dynamic(w *syntax.Word) Value {
 // fields are the words a program receives for one word of the text: none, one or several when
 // the text fixes them, and the word as written when it does not.
 func (a *analyzer) fields(w *syntax.Word) []Value {
-	if !a.fixed(w) {
+	if !a.fixed(w) || (a.st.ifs && unquotedParam(w.Parts)) {
+		// With an IFS that is not the default, how a value is split is not modelled.
 		return []Value{a.dynamic(w)}
 	}
 	texts, err := expand.Fields(a.config(), w)
@@ -44,7 +45,8 @@ func (a *analyzer) fields(w *syntax.Word) []Value {
 // single is a word that the shell does not split: the value of an assignment, the target of a
 // redirect.
 func (a *analyzer) single(w *syntax.Word) Value {
-	if a.fixed(w) && !laterTilde(w.Parts) {
+	defer a.effects(w)
+	if a.fixed(w) && !laterTilde(w.Parts) && !escaped(w.Parts) {
 		if text, err := expand.Literal(a.config(), w); err == nil {
 			return Value{Kind: Literal, Text: text}
 		}
@@ -74,16 +76,25 @@ func (a *analyzer) fixed(w *syntax.Word) bool {
 
 func (a *analyzer) litsFixed(parts []syntax.WordPart) bool {
 	for i, part := range parts {
-		lit, ok := part.(*syntax.Lit)
-		if !ok {
-			continue
-		}
-		if hasGlob(lit.Value) || (a.posix && strings.ContainsAny(lit.Value, "{}")) {
+		if lit, ok := part.(*syntax.Lit); ok && !a.litFixed(lit.Value, i == 0) {
 			return false
 		}
-		if i == 0 && strings.HasPrefix(lit.Value, "~") && !a.homeTilde(lit.Value) {
-			return false
-		}
+	}
+	return true
+}
+
+// litFixed reports whether an unquoted piece of a word is the same on every machine.
+func (a *analyzer) litFixed(text string, first bool) bool {
+	switch {
+	case hasGlob(text):
+		return false
+	case a.posix && strings.ContainsAny(text, "{}"):
+		return false
+	case strings.Contains(text, "~") && strings.Contains(text, "{"):
+		// Brace expansion comes first, and a tilde it uncovers names a user.
+		return false
+	case first && strings.HasPrefix(text, "~"):
+		return a.homeTilde(text)
 	}
 	return true
 }
@@ -109,11 +120,57 @@ func (a *analyzer) expansionsFixed(w *syntax.Word) bool {
 }
 
 func (a *analyzer) paramFixed(p *syntax.ParamExp) bool {
-	if p.Param == nil || p.Excl || p.Names != 0 || p.Index != nil || nestedTilde(p) {
+	if p.Param == nil || !plain(p) || nestedTilde(p) || nestedQuote(p) {
 		return false
 	}
-	_, known := a.st.vars[p.Param.Value]
-	return known
+	value, known := a.st.vars[p.Param.Value]
+	// The length of a value, a slice of it and a pattern on it count characters, and what a
+	// character is depends on a locale the text does not hold.
+	return known && (!operated(p) || ascii(value))
+}
+
+// plain reports an expansion of one named variable: not indirect, not a list of names, not an
+// element of an array.
+func plain(p *syntax.ParamExp) bool {
+	return !p.Excl && p.Names == 0 && p.Index == nil
+}
+
+// operated reports an expansion that does more than give the value.
+func operated(p *syntax.ParamExp) bool {
+	return p.Length || p.Width || p.Exp != nil || p.Slice != nil || p.Repl != nil
+}
+
+// nestedQuote reports a quoted part in a word inside an expansion, such as the default of
+// ${X:-'a b'} or the pattern of ${X#"a*"}. Whether such a part is split or matched as a pattern
+// follows rules this package does not model.
+func nestedQuote(p *syntax.ParamExp) bool {
+	found := false
+	syntax.Walk(p, func(n syntax.Node) bool {
+		switch n.(type) {
+		case *syntax.SglQuoted, *syntax.DblQuoted:
+			found = true
+		}
+		return !found
+	})
+	return found
+}
+
+func ascii(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
+// escaped reports a backslash in an unquoted part of a word that is not split, such as the
+// value of an assignment.
+func escaped(parts []syntax.WordPart) bool {
+	return slices.ContainsFunc(parts, func(part syntax.WordPart) bool {
+		lit, ok := part.(*syntax.Lit)
+		return ok && strings.Contains(lit.Value, "\\")
+	})
 }
 
 // laterTilde reports a tilde that is not the first character of a word. In the value of an
