@@ -1,0 +1,19 @@
+{
+  "name": "shell-ast",
+  "qsm": {
+    "bin": { "shell-ast": "cmd/shell-ast" },
+    "build": { "run": "go build -o dist/shell-ast ./cmd/shell-ast", "out": "dist/shell-ast" },
+    "commands": {
+      "shell-ast analyze": {
+        "description": "Read a shell text on standard input and report every program it would run (exit 1 = the text or a spec file could not be read)",
+        "args": [
+          { "name": "shell", "type": "string", "required": true, "description": "the shell the text is written for: bash or posix" },
+          { "name": "spec", "type": "string", "description": "a JSON file with a list of command specs, added over the built-in ones" }
+        ]
+      },
+      "shell-ast doctor": {
+        "description": "Report which tools this one needs are present, with how to install each missing one (exit 4 = missing)"
+      }
+    }
+  }
+}
