@@ -1,0 +1,165 @@
+# Design
+
+## Context
+
+See proposal.md for the motivation. The state this design starts from:
+
+- The repository holds a TypeScript package (`src/`, `tests/`, `dist/`) and a small Go program,
+  `processor/`, that only serialises the parser's tree for it over WASM. Both are frozen and stay
+  untouched until a later change deletes them.
+- `go.mod` is at the root: module `github.com/Questi0nM4rk/shell-ast`, `go 1.26.0`,
+  `mvdan.cc/sh/v3 v3.14.1`, and testify for the tests of `processor/`.
+- qsm-stack at `951dea0` was tried on a scratch clone with Go only selected: commit and push go
+  through its hooks, a third-party import in the library is refused, a failing test blocks the
+  push. For an existing repository it writes the import allow-list but not the purity rules.
+- Measured on a scratch program: the interpreter of `mvdan.cc/sh/v3/interp`, with a handler that
+  records each command and one that refuses every file, gives the right executions for
+  `X=rm; if true; then X=ls; fi; $X /tmp`, for a `false && X=...` list and for a `for` loop over
+  literals. It gives wrong ones in four cases: it reads `HOME` from the process, it treats the
+  output of `$(cat list)` as empty, it assumes `curl` succeeded, and it stops at the first refused
+  file. The design below exists to close those four.
+
+## Goals / Non-Goals
+
+**Goals:**
+
+- One package a Go consumer imports, with no logic anywhere else.
+- A result that is a plain value: it marshals to JSON with no custom code, and the JSON is the
+  contract of the binary.
+- Every "not sure" has a code and a place.
+
+**Non-Goals:**
+
+- Speed work before a benchmark shows a need. One benchmark exists so a later change can be
+  compared.
+- A public tree of syntax nodes. The parser's tree stays an internal detail.
+- Any shell other than `bash` and `posix`.
+
+## Decisions
+
+### Layout
+
+```
+shellast.go, types.go       package shellast: Analyze, Options, Execution, Reason, Spec
+internal/walk/              the text as executions in order, with spans and context
+internal/resolve/           the dry run: what the text fixes
+internal/argv/              one command's words against a spec: options, operands, subcommand
+internal/unwrap/            the nested command of a wrapper, and wrappers that split by own rules
+internal/specs/             the built-in specs, as Go values
+cmd/shell-ast/              the binary; cmd/shell-ast/internal/kit/ is the qsm-stack kit
+testdata/corpus.jsonl       text, options, expected analysis
+testdata/words/             word splits recorded from real programs
+testdata/fuzz/              seeds and saved crashers
+```
+
+The public surface is five names. Everything else is under `internal/`, so it can change without
+an API break. Alternative considered: one flat package. Rejected because the import rules and the
+tests are per package, and four of the five parts can be tested without the others.
+
+### One pass with a known-state flag, not two analyses
+
+`internal/walk` visits the tree in the order the shell would run it. `internal/resolve` rides
+along and holds what is known: the values of variables and a flag, "the state is known". Each
+simple command is expanded with `mvdan.cc/sh/v3/expand` against that state, then handed to
+`internal/argv`.
+
+The flag drops, with a reason at that place, at the first of: a command substitution whose command
+is not a pure builtin, an exit status that `&&`, `||`, `if`, `while` or `until` depends on and that
+comes from anything but `true`, `false`, `:` or a test on known values, a redirect from a file,
+a read of standard input, a variable that was never assigned and not given, an assignment inside a
+branch whose condition is not known. After the drop, a word that needs the lost knowledge is
+`dynamic` and a program name that needs it is `opaque`. A later unconditional assignment of a
+literal makes that one variable known again.
+
+Alternative considered: run `interp` whole with recording handlers and trust its trace. Rejected by
+the four measured failures in Context: an interpreter must pick a value where the text gives none,
+and the contract forbids picking. `interp` is used only for what it does exactly: arithmetic and
+the builtins `true`, `false`, `:`, `test` and `[` on known values. If that turns out to need less
+than the package, the import goes and the two indirect modules with it; task 3.5 decides this by
+measurement.
+
+Loops are bounded by a step limit, 10 000 simple commands per call. Past it the remaining
+executions carry `step-limit`.
+
+### The environment comes from the options only
+
+`Options.Vars` is the only source of a variable's starting value. The expansion is given an
+environment built from it and nothing else, and a test sets `HOME` in the process and proves the
+result does not change. Positional parameters and special parameters (`$?`, `$$`, `$!`, `$RANDOM`,
+`$PWD`, `$SECONDS`) are never known.
+
+### Specs are Go values, and JSON has the same shape
+
+A `Spec` is a struct with JSON tags. The built-in set is a slice of literals in `internal/specs`,
+checked by the compiler. A caller's specs arrive as the same struct, from Go or from JSON read by
+the binary. Validation is one function used for both, run once when the package's set is built
+(a broken built-in fails the first test) and at each call for a caller's set. Alternative
+considered: import the Fig completion specs. Rejected in the earlier draft by measurement: its `rm`
+has no `--recursive` and no `--force`.
+
+The 66 wrappers of `src/wrappers/registry.ts` are carried over by hand as specs, each with the
+corpus rows that hold its behaviour today.
+
+### Reasons are data on the execution
+
+`Reason{Code, Span, Text, At, Index}`. `Code` is a typed string with a closed list:
+`dynamic-word`, `dynamic-program`, `opaque-script`, `stdin-script`, `unknown-option`,
+`ambiguous-abbrev`, `missing-value`, `no-spec`, `state-unknown`, `step-limit`. A `switch` over it
+is checked by the `exhaustive` linter. Certainty is computed from the reasons, never set by hand:
+the worst reason decides.
+
+### Errors
+
+One error type, `*Error`, with `Code` (`parse-syntax`, `parse-size`, `spec-invalid`,
+`shell-unsupported`), `Line`, `Column`, `Path` and a message. The binary copies it into
+`data.error`. No other error leaves the package; a panic from the parser on a strange input is a
+bug that the fuzz target exists to find, and is not recovered.
+
+### The binary
+
+The kit under `cmd/shell-ast/internal/kit/` is taken from what `qsm-stack init` writes for a new
+Go CLI and is this project's from then on. `main.go` declares `analyze` and `doctor`. `analyze`
+reads standard input to the end, calls the package, prints the envelope. The human form is one
+line per execution: certainty, program, options, operands, wrappers.
+
+### Proof
+
+- `testdata/corpus.jsonl` is the contract in rows. One test reads it against `Analyze`; a second
+  builds the binary once and feeds every row through `analyze --json`, so the package and the
+  binary cannot drift.
+- Rows come from three places, and each row says which: a scenario of this spec; a row of
+  `tests/fixtures/corpus.jsonl` and of the TypeScript tests, rewritten to the new shape; a split
+  recorded from a real program (`tests/fixtures/env-split.jsonl` moves to `testdata/words/`).
+- Two fuzz targets with seeds from the corpus: no input panics; and for every input that parses,
+  each simple command of the text is covered by the span of some execution.
+- One benchmark over the corpus.
+
+### The stack
+
+qsm-stack is set up as an existing repository with Go only, kinds `library` and `cli`, profile
+`strict`. Added by hand to `.golangci.json`, because init does not write them for an existing
+repository: `mvdan.cc/sh/v3` in the `library` allow-list, the `library-tests` rule with
+`github.com/google/go-cmp`, the purity deny-list (`os`, `os/exec`, `net$`, `net/http`, `syscall`,
+`unsafe`, `plugin`, `math/rand`) and the forbidigo patterns (`time.Now|Since|Until`, `panic`,
+printing) for the library's non-test files. `processor/` is excluded from these rules by path and
+named in a comment as belonging to the frozen package.
+
+## Risks / Trade-offs
+
+- **The known-state flag is the heart and the easiest place to be wrong in the unsafe direction.**
+  A missed drop reports `exact` for something the text does not fix. Mitigation: every drop
+  condition has a corpus row, and the second fuzz property compares against a reference that drops
+  on everything (the flag never up): the real analysis may only be more certain where a row allows
+  it.
+- **`expand` may read more than the given environment** (the measured `HOME` leak came through
+  `interp`; `expand` alone is unverified). Task 3.1 measures it first.
+- **Hand-carried specs can be wrong.** A wrong value-taking flag on a wrapper hides the nested
+  command. Mitigation: the corpus rows of today's registry come over with the specs, and an option
+  the spec does not name before a nested command is `opaque`, not skipped.
+- **One static result for a loop** that runs a different number of times at run time is not a
+  risk here: a loop whose list or condition the text does not fix drops the flag.
+- **A hook pays process start on every command.** Unmeasured. The benchmark and one timing of the
+  binary on the corpus are reported at the end; no target is promised.
+- **Two Go programs in one module** until the TypeScript tree is deleted: `go build ./...` reports
+  one standing finding for `processor/`, which builds only for WASM. qsm-stack carries it as an
+  old finding.
