@@ -85,5 +85,5 @@ line names its files and its proof.
       output is pasted from the binary, then the contract. The old content moves below under
       "The TypeScript package (frozen)". Proof: each example's command is run and its output
       matches the page.
-- [ ] 6.4 Report: benchmark numbers, the time of one `analyze` call of the binary, the corpus
+- [x] 6.4 Report: benchmark numbers, the time of one `analyze` call of the binary, the corpus
       count, and what hook-kit needs to know to move.
