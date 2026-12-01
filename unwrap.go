@@ -17,13 +17,14 @@ func (a *analyzer) wrapperSpec(program arg) (Spec, bool) {
 
 // head is a wrapper's own part of a command: its options, and where its command starts.
 type head struct {
-	b    *builder
-	spec Spec
-	args []arg
-	rest int               // index in args of the first word of the command, or len(args)
-	env  map[string]Value  // NAME=VALUE words before the command
-	last map[string]arg    // the word that gave each option its last value
-	at   map[string][2]int // for each option, the range of args its last use took
+	b     *builder
+	spec  Spec
+	args  []arg
+	rest  int               // index in args of the first word of the command, or len(args)
+	env   map[string]Value  // NAME=VALUE words before the command
+	last  map[string]arg    // the word that gave each option its last value
+	first map[string]arg    // the word that gave each option its first value
+	at    map[string][2]int // for each option, the range of args its first use took
 	// unsure: a word of the wrapper's own part is not fixed by the text, so the place where its
 	// command starts is not known. Such a word may expand to nothing or to several words.
 	unsure bool
@@ -32,7 +33,7 @@ type head struct {
 func (a *analyzer) readHead(span Span, env map[string]Value, spec Spec, args []arg) *head {
 	h := &head{
 		spec: spec, args: args, rest: len(args),
-		env: map[string]Value{}, last: map[string]arg{}, at: map[string][2]int{},
+		env: map[string]Value{}, last: map[string]arg{}, first: map[string]arg{}, at: map[string][2]int{},
 	}
 	h.b = newBuilder(a, span, env, args)
 	h.b.exec.Program = path.Base(args[0].Text)
@@ -48,7 +49,7 @@ func (a *analyzer) readHead(span Span, env map[string]Value, spec Spec, args []a
 // wrapper's own: an operand to skip or an assignment. The first other operand starts the command.
 func (h *head) own(w *words, v arg) bool {
 	r := h.spec.Runs
-	if r.Assignments && v.Kind == Literal && (v.Text == "-" || strings.Index(v.Text, "=") > 0) {
+	if r.Assignments && v.Kind == Literal && (v.Text == "-" || strings.Contains(v.Text, "=")) {
 		if name, value, isAssignment := strings.Cut(v.Text, "="); isAssignment {
 			h.env[name] = Value{Kind: Literal, Text: value}
 		}
@@ -212,7 +213,7 @@ func replaced(command []arg, mark string) []arg {
 // take the place of the option, and the wrapper reads the whole result again as its arguments.
 func (a *analyzer) split(span Span, env map[string]Value, h *head) {
 	id := h.spec.Runs.Split
-	from, place := h.last[id], h.at[id]
+	from, place := h.first[id], h.at[id]
 	words, ok := []Value(nil), false
 	if from.Kind == Literal {
 		words, ok = splitEnv(from.Text)
@@ -321,39 +322,115 @@ func (a *analyzer) script(span Span, env map[string]Value, h *head, via Via, scr
 // clauses reports a program whose commands stand between a start word and a terminator, as find
 // does. The program itself is reported too: it does work of its own.
 func (a *analyzer) clauses(span Span, env map[string]Value, spec Spec, args []arg) {
+	appended := a.more != nil
 	b := newBuilder(a, span, env, args)
 	b.exec.Program = path.Base(args[0].Text)
 	b.unspecified(args[1:])
 	a.emit(b)
-	via := Via{Program: b.exec.Program}
+	if appended {
+		// Words from outside the text follow, and they may hold a clause.
+		a.opaque(span, env, args, OpaqueScript, AtScript, args[0])
+	}
 	for i := 1; i < len(args); i++ {
-		if args[i].Kind != Literal {
-			// A word the text does not fix may be a start word, or a whole clause. It is harmless
-			// only when it is one quoted word and nothing after it could end a clause.
-			if !oneWord(args[i]) || clauseEnd(args, i+1) < len(args) {
-				a.opaque(span, env, args, OpaqueScript, AtScript, args[i])
-			}
-			continue
-		}
-		if !slices.Contains(spec.Runs.Starts, args[i].Text) {
-			continue
-		}
-		end := clauseEnd(args, i+1)
-		if end == i+1 || end == len(args) {
+		switch a.clauseWord(spec, args, i) {
+		case skipNext:
+			i++
+		case unknownWord:
 			a.opaque(span, env, args, OpaqueScript, AtScript, args[i])
-			return
+		case startWord:
+			i = a.clause(span, env, args, i)
+		case plainWord:
 		}
-		a.via = append(a.via, via)
-		a.run(span, map[string]Value{}, replaced(args[i+1:end], "{}"), external)
-		a.via = a.via[:len(a.via)-1]
-		i = end
 	}
 }
 
+// clause reports the command of the clause that starts at args[start] and returns the index of
+// the word that ends it.
+func (a *analyzer) clause(span Span, env map[string]Value, args []arg, start int) int {
+	end := clauseEnd(args, start+1)
+	complete := end > start+1 && end < len(args)
+	if !complete || slices.ContainsFunc(args[start+1:end], dynamic) {
+		// A clause without a command or an end, or with a word that may be its end.
+		a.opaque(span, env, args, OpaqueScript, AtScript, args[start])
+	}
+	if complete {
+		a.via = append(a.via, Via{Program: path.Base(args[0].Text)})
+		a.run(span, map[string]Value{}, replaced(args[start+1:end], "{}"), external)
+		a.via = a.via[:len(a.via)-1]
+	}
+	return end
+}
+
+type clauseKind int
+
+const (
+	plainWord clauseKind = iota
+	startWord
+	skipNext
+	unknownWord
+)
+
+func dynamic(v arg) bool { return v.Kind != Literal }
+
+// clauseWord says what a word of find outside a clause is: the start of a clause, a test that
+// takes the next word as its value, a word that may be either, or a plain word.
+func (a *analyzer) clauseWord(spec Spec, args []arg, i int) clauseKind {
+	v := args[i]
+	starts := func(w arg) bool { return w.Kind == Literal && slices.Contains(spec.Runs.Starts, w.Text) }
+	switch {
+	case v.Kind != Literal:
+		// A word the text does not fix may be a start word, or a whole clause. It is harmless
+		// only when it is one quoted word and nothing after it could end a clause.
+		if !oneWord(v) || clauseEnd(args, i+1) < len(args) {
+			return unknownWord
+		}
+	case starts(v):
+		return startWord
+	case findValue[v.Text]:
+		return skipNext
+	case unknownTest(v.Text) && i+1 < len(args) && starts(args[i+1]):
+		// A test this package does not know may take the next word, which then looks like a
+		// start word without being one.
+		return unknownWord
+	}
+	return plainWord
+}
+
+// unknownTest reports a word of find that looks like a test or an action and is in neither list.
+func unknownTest(text string) bool {
+	return strings.HasPrefix(text, "-") && len(text) > 1 && !findPlain[text]
+}
+
+// findValue holds the tests and options of GNU find that take the next word as their value.
+var findValue = set(
+	"-amin", "-anewer", "-atime", "-cmin", "-cnewer", "-context", "-ctime", "-fls", "-fprint", "-fprint0",
+	"-fstype", "-gid", "-group", "-ilname", "-iname", "-inum", "-ipath", "-iregex", "-iwholename", "-links",
+	"-lname", "-maxdepth", "-mindepth", "-mmin", "-mtime", "-name", "-newer", "-path", "-perm", "-printf",
+	"-regex", "-regextype", "-samefile", "-size", "-type", "-uid", "-used", "-user", "-wholename", "-xtype",
+	"-files0-from", "-D", "-O",
+)
+
+// findPlain holds the tests, actions and operators of GNU find that take no value.
+var findPlain = set(
+	"-delete", "-depth", "-d", "-daystart", "-empty", "-executable", "-false", "-follow", "-help",
+	"-ignore_readdir_race", "-ls", "-mount", "-noignore_readdir_race", "-noleaf", "-nogroup", "-nouser",
+	"-nowarn", "-print", "-print0", "-prune", "-quit", "-readable", "-true", "-version", "-warn",
+	"-writable", "-xdev", "-a", "-and", "-o", "-or", "-not", "-E", "-H", "-L", "-P",
+)
+
+func set(names ...string) map[string]bool {
+	out := make(map[string]bool, len(names))
+	for _, name := range names {
+		out[name] = true
+	}
+	return out
+}
+
 // oneWord reports whether a word that the text does not fix is still exactly one word: it is
-// written inside double quotes from end to end.
+// written inside double quotes from end to end and holds no list such as "$@".
 func oneWord(v arg) bool {
-	return len(v.raw) >= 2 && strings.HasPrefix(v.raw, `"`) && strings.HasSuffix(v.raw, `"`)
+	quoted := len(v.raw) >= 2 && strings.HasPrefix(v.raw, `"`) && strings.HasSuffix(v.raw, `"`)
+	return quoted && !strings.Contains(v.raw, "@")
 }
 
 // clauseEnd is the index of the word that ends a clause that starts at from: a `;`, or a `+`
@@ -363,7 +440,7 @@ func clauseEnd(args []arg, from int) int {
 		if args[i].Kind != Literal {
 			continue
 		}
-		if args[i].Text == ";" || (args[i].Text == "+" && i > from && args[i-1].raw == "{}") {
+		if args[i].Text == ";" || (args[i].Text == "+" && i > from && args[i-1].Kind == Literal && args[i-1].Text == "{}") {
 			return i
 		}
 	}

@@ -9,8 +9,13 @@ import (
 
 var identifier = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-// forget makes a variable unknown. A change to IFS also ends the default field splitting.
+// forget makes variables unknown. A change to IFS also ends the default field splitting, and
+// once a name reference exists a write may reach any variable.
 func (a *analyzer) forget(names ...string) {
+	if a.st.nameref && len(names) > 0 {
+		a.sourced(nil)
+		return
+	}
 	for _, name := range names {
 		if name == "IFS" {
 			a.st.ifs = true
@@ -19,15 +24,33 @@ func (a *analyzer) forget(names ...string) {
 	}
 }
 
-// operandNames are the words of a builtin that can name a variable: literal and not an option.
-func operandNames(args []arg) []string {
+// operandNames are the words of a builtin that can name a variable: literal, not an option, with
+// an index removed. The second result is false when a word is not fixed by the text, and then
+// the builtin may write to any variable.
+func operandNames(args []arg) ([]string, bool) {
 	var names []string
 	for _, v := range args[1:] {
-		if v.Kind == Literal && identifier.MatchString(v.Text) {
-			names = append(names, v.Text)
+		if v.Kind != Literal {
+			return nil, false
+		}
+		name, _, _ := strings.Cut(v.Text, "[")
+		if identifier.MatchString(name) {
+			names = append(names, name)
 		}
 	}
-	return names
+	return names, true
+}
+
+// written makes the variables a builtin names unknown, or every variable when a name is not
+// fixed by the text.
+func (a *analyzer) written(args []arg, always ...string) {
+	names, fixed := operandNames(args)
+	if !fixed {
+		a.sourced(nil)
+		return
+	}
+	a.forget(names...)
+	a.forget(always...)
 }
 
 // builtinEffect is what a shell builtin does to the state. It gives the status when the text
@@ -41,10 +64,19 @@ func known(st status) builtinEffect {
 // writes is a builtin that fills the variables it names, and some it always fills.
 func writes(always ...string) builtinEffect {
 	return func(a *analyzer, args []arg) (status, bool) {
-		a.forget(operandNames(args)...)
-		a.forget(always...)
+		a.written(args, always...)
 		return unknownStatus, false
 	}
+}
+
+// printfInto is printf: it fills a variable only with -v, and its other words are data.
+func (a *analyzer) printfInto(args []arg) (status, bool) {
+	for i, v := range args {
+		if v.Kind == Literal && v.Text == "-v" && i+1 < len(args) {
+			a.written([]arg{args[0], args[i+1]})
+		}
+	}
+	return unknownStatus, false
 }
 
 var builtinEffects = map[string]builtinEffect{
@@ -54,11 +86,11 @@ var builtinEffects = map[string]builtinEffect{
 	"read": writes("REPLY"), "getopts": writes("OPTARG", "OPTIND"),
 	"mapfile": writes("MAPFILE"), "readarray": writes("MAPFILE"),
 	"cd": writes("PWD", "OLDPWD"), "pushd": writes("PWD", "OLDPWD"), "popd": writes("PWD", "OLDPWD"),
-	"printf": writes(), "wait": writes(), "let": writes(),
+	"printf": (*analyzer).printfInto, "wait": writes(), "let": writes(),
 	"unset":  (*analyzer).unset,
 	"source": (*analyzer).sourced, ".": (*analyzer).sourced,
 	"set": (*analyzer).optionsChanged, "shopt": (*analyzer).optionsChanged,
-	"alias": (*analyzer).alias,
+	"alias": (*analyzer).alias, "unalias": (*analyzer).unalias,
 }
 
 // builtin applies what a shell builtin does to the state.
@@ -81,7 +113,17 @@ func (a *analyzer) unset(args []arg) (status, bool) {
 			onlyFunctions = true
 		}
 	}
-	for _, name := range operandNames(args) {
+	names, fixed := operandNames(args)
+	if !fixed {
+		// A name the text does not fix may be any variable or function.
+		a.sourced(nil)
+		for name, fn := range a.st.funcs {
+			fn.unsure = true
+			a.st.funcs[name] = fn
+		}
+		return unknownStatus, false
+	}
+	for _, name := range names {
 		fn, defined := a.st.funcs[name]
 		switch {
 		case onlyFunctions:
@@ -112,11 +154,25 @@ func (a *analyzer) optionsChanged([]arg) (status, bool) {
 }
 
 // alias records the names an alias was defined for. A later command of that name is replaced by
-// a text this package does not expand.
+// a text this package does not expand. A definition the text does not fix may be for any name.
 func (a *analyzer) alias(args []arg) (status, bool) {
 	for _, v := range args[1:] {
-		if name, _, ok := strings.Cut(v.Text, "="); ok && v.Kind == Literal {
+		name, _, defines := strings.Cut(v.Text, "=")
+		switch {
+		case v.Kind != Literal:
+			a.st.aliasAny = true
+		case defines:
 			a.st.aliases[name] = true
+		}
+	}
+	return unknownStatus, false
+}
+
+// unalias removes the aliases it names. One it does not name for certain stays.
+func (a *analyzer) unalias(args []arg) (status, bool) {
+	for _, v := range args[1:] {
+		if v.Kind == Literal {
+			delete(a.st.aliases, v.Text)
 		}
 	}
 	return unknownStatus, false
@@ -129,54 +185,56 @@ var specialBuiltins = map[string]bool{
 	"trap": true, "unset": true,
 }
 
-// declared lists the functions a part of the text defines.
-func declared(nodes ...syntax.Node) []*syntax.FuncDecl {
-	var out []*syntax.FuncDecl
-	for _, node := range nodes {
-		syntax.Walk(node, func(n syntax.Node) bool {
-			if decl, ok := n.(*syntax.FuncDecl); ok && decl.Name != nil && decl.Body != nil {
-				out = append(out, decl)
-			}
-			return true
-		})
-	}
-	return out
-}
-
-// locals lists the variables a function body declares for itself.
-func locals(body syntax.Node) []string {
-	var names []string
-	syntax.Walk(body, func(n syntax.Node) bool {
-		decl, ok := n.(*syntax.DeclClause)
-		if !ok || (decl.Variant.Value != "local" && decl.Variant.Value != "declare" && decl.Variant.Value != "typeset") {
-			return true
-		}
-		for _, as := range decl.Args {
-			if as.Name != nil {
-				names = append(names, as.Name.Value)
-			}
-		}
-		return true
-	})
-	return names
-}
-
-// controlsLoop reports whether a loop body leaves or restarts the loop on its own, or leaves the
-// function or the shell. The number of runs of such a loop is not the length of its list.
+// controlsLoop reports whether a loop body may leave or restart the loop on its own, or leave
+// the function or the shell. The number of runs of such a loop is not the length of its list.
+// A command whose name is not a plain word may be any of these, and so may a script.
 func controlsLoop(body []*syntax.Stmt) bool {
 	found := false
 	for _, s := range body {
 		syntax.Walk(s, func(n syntax.Node) bool {
-			if call, ok := n.(*syntax.CallExpr); ok && len(call.Args) > 0 {
-				switch call.Args[0].Lit() {
-				case "break", "continue", "return", "exit":
-					found = true
-				}
+			if call, ok := n.(*syntax.CallExpr); ok {
+				found = found || mayControl(call)
 			}
 			return !found
 		})
 	}
 	return found
+}
+
+var loopControl = map[string]bool{
+	"break": true, "continue": true, "return": true, "exit": true, "eval": true, "source": true, ".": true,
+}
+
+func mayControl(call *syntax.CallExpr) bool {
+	for i, w := range call.Args {
+		text, plain := plainText(w)
+		if (i == 0 && !plain) || loopControl[text] {
+			return true
+		}
+	}
+	return false
+}
+
+// plainText is the text of a word made only of literal and quoted literal parts.
+func plainText(w *syntax.Word) (string, bool) {
+	var text strings.Builder
+	for _, part := range w.Parts {
+		switch p := part.(type) {
+		case *syntax.Lit:
+			text.WriteString(p.Value)
+		case *syntax.SglQuoted:
+			text.WriteString(p.Value)
+		case *syntax.DblQuoted:
+			inner, ok := plainText(&syntax.Word{Parts: p.Parts})
+			if !ok {
+				return "", false
+			}
+			text.WriteString(inner)
+		default:
+			return "", false
+		}
+	}
+	return text.String(), true
 }
 
 // arithmeticNames lists what looks like a variable inside the arithmetic of a node. Arithmetic
@@ -208,10 +266,14 @@ func arithmeticNames(node syntax.Node) []string {
 	return names
 }
 
+var integer = regexp.MustCompile(`^-?[0-9]+$`)
+
 // effects applies what expanding a word does to the state: ${X:=v} assigns, and so can
-// arithmetic.
+// arithmetic. Arithmetic also evaluates the value of a variable as an expression, so a variable
+// in it whose value is not a plain number may make it write anywhere.
 func (a *analyzer) effects(node syntax.Node) {
 	if node == nil {
+		// A statement can be a redirect alone, with no command.
 		return
 	}
 	syntax.Walk(node, func(n syntax.Node) bool {
@@ -221,5 +283,11 @@ func (a *analyzer) effects(node syntax.Node) {
 		}
 		return true
 	})
-	a.forget(arithmeticNames(node)...)
+	for _, name := range arithmeticNames(node) {
+		if value, known := a.st.vars[name]; known && !integer.MatchString(value) {
+			a.sourced(nil)
+			return
+		}
+		a.forget(name)
+	}
 }

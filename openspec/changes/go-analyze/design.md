@@ -269,6 +269,52 @@ change here. Second, several fixes trade precision for truth: `find "$D" -exec �
 `break`, and everything after `shopt` are now less exact than before. That is the intended
 direction; a later change can model one of them when a real command needs it.
 
+### What the second review found, and what changed in how the state is kept
+
+The reviewer read the fixes of the first pass and tried 148 more texts. It reported 24 findings:
+4 that the fixes had introduced, 17 that were near variants of first-pass findings, and 3 that the
+first pass had missed. It also named 3 places where a fix had made a harmless command less certain
+than needed. All 27 were reproduced and are closed; 39 rows of the corpus hold them (ids `w2-…`).
+
+The variants had one cause. The first fixes listed, by name, the things that end what is known:
+which words of a part are assignments, which builtins write which variable. Every list was a
+little too short, and the reviewer found the next entry. Three mechanisms no longer use a list:
+
+- **A part that may not run is compared, not scanned.** The part is walked from a copy of the
+  state. Afterwards every variable and every function that is different from the copy is unknown.
+  This covers what an assignment, `read`, `unset -f`, `cd` or anything else did, because it looks
+  at the result and not at the words. Before, `if c; then unset -f f; fi; f` still called `f`.
+- **A loop body is walked twice.** Once on trial, to learn what it changes, with its report
+  thrown away; then for the report, from a state in which all of that is unknown. Before, a
+  variable written late in the body was read as fixed at the top of the next run.
+- **Assignments before a command are applied in order, in the state, where they hold.** Before a
+  function, `eval` and a sourced file they hold while it runs and are restored after. Before a
+  POSIX special builtin they are applied first and stay. Before, they were a separate table that
+  `+=`, an earlier assignment of the same line and `eval` did not see.
+
+The rest are single rules, each the conservative choice:
+
+| Case | What holds now |
+| --- | --- |
+| A function called from `eval` or a nested script | Its body is walked in the text it was defined in; before, the offsets of one text were used on another and the call crashed |
+| A tilde in any word that also holds an unquoted brace | The word is dynamic |
+| Anything after `set` or `shopt` | The last part of a pipeline may change any variable; a word with a brace or with an operation inside `${…}` is dynamic |
+| `find` | A test from a list of 43 takes the next word as its value. A test not in either list, before a start word, is opaque. A `+` ends a clause after `{}` however it is quoted. A word inside a clause that is not fixed, `"$@"`, and words added by `xargs` each give an opaque execution |
+| `env` | Every word with `=` before the command is an assignment. Only the first `-S` is split |
+| `alias` with a name the text does not fix | Every later command is opaque. `unalias` removes a name |
+| `declare`, `export`, `local`, `readonly`, `typeset` | Reported as the builtins they are. An attribute stays with the variable, so a later plain assignment to it is unknown. A local is restored after the call only when its declaration ran; `-g` is not local |
+| A builtin that writes to a name the text does not fix, to an indexed name, or while a name reference exists | Every variable is unknown |
+| Arithmetic | A variable in it whose value is not a plain number may be an expression: every variable is unknown |
+| A loop body with a quoted `break`, `command break`, `eval`, or a command whose name is not a plain word | Reported once, its changes unknown |
+| A redirect word and a here-string | Their expansions change the state like any other word |
+| `printf` | Its words are data; only the name after `-v` is written |
+
+What this says about the method: two passes by a reader who tries to break the report found 47
+mismatches that 150 rows and two fuzz targets had not. The corpus grows by what such a reader
+finds, and it is not a substitute for one. A third pass is expected to find more, most likely in
+the 17 wrappers read in full and in expansion forms that are still resolved (`${X%…}`, `${X/…}`,
+slices) on ASCII values.
+
 ## Risks / Trade-offs
 
 - **The known-state flag is the heart and the easiest place to be wrong in the unsafe direction.**

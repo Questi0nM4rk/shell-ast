@@ -32,6 +32,12 @@ type analyzer struct {
 	outer *Span
 	// more is set by a wrapper that adds operands the text does not hold, for the next execution.
 	more *arg
+	// unsure counts the parts being walked that may or may not run.
+	unsure int
+	// probes counts the trial walks of loop bodies in progress.
+	probes int
+	// frames holds, for each function being walked, the variables it declared local.
+	frames []*frame
 }
 
 func parse(text, shell string) (*syntax.File, error) {
@@ -81,8 +87,12 @@ func (a *analyzer) stmt(s *syntax.Stmt) status {
 		result = a.cmd(s.Cmd)
 	}
 	for _, r := range s.Redirs {
-		a.wordSubsts(r.Word)
-		a.wordSubsts(r.Hdoc)
+		for _, w := range []*syntax.Word{r.Word, r.Hdoc} {
+			a.wordSubsts(w)
+			if w != nil {
+				a.effects(w)
+			}
+		}
 	}
 	a.ctx, a.io = saved, savedIO
 	if len(s.Redirs) > 0 {
@@ -136,7 +146,7 @@ func (a *analyzer) otherCmd(c syntax.Command) status {
 		return a.stmts(c.Stmts)
 	case *syntax.FuncDecl:
 		if c.Name != nil && c.Body != nil {
-			a.st.funcs[c.Name.Value] = function{decl: c}
+			a.st.funcs[c.Name.Value] = function{decl: c, src: a.src, outer: a.outer}
 		}
 		return okStatus
 	case *syntax.TimeClause:
@@ -232,7 +242,7 @@ func (a *analyzer) call(c *syntax.CallExpr) status {
 	if len(args) == 0 {
 		// Every word expanded to nothing: the assignments are the whole command and stay.
 		a.callSubsts(c)
-		a.assigns(c.Assigns)
+		a.apply(c.Assigns)
 		return unknownStatus
 	}
 	// A command is reported before the substitutions in its words, as the text has them. The
@@ -243,30 +253,49 @@ func (a *analyzer) call(c *syntax.CallExpr) status {
 	if isFunction {
 		a.callSubsts(c)
 	}
-	result := a.run(a.span(c), a.prefix(c), args, inShell)
+	result := a.prefixed(c, args)
 	if !isFunction {
 		a.callSubsts(c)
 	}
-	a.kept(c, args[0])
 	return result
 }
 
-// kept applies the assignments before a command when they outlive it: before a POSIX special
-// builtin, and possibly before a word that may expand to nothing.
-func (a *analyzer) kept(c *syntax.CallExpr, program arg) {
+// prefixed runs a command with the assignments written before it. For a program they are its
+// environment. For a function, eval and a sourced file they hold while it runs. Before a POSIX
+// special builtin they stay. Before a word that may expand to nothing they may stay.
+func (a *analyzer) prefixed(c *syntax.CallExpr, args []arg) status {
+	span, program := a.span(c), args[0]
 	if len(c.Assigns) == 0 {
-		return
+		return a.run(span, map[string]Value{}, args, inShell)
 	}
-	names := make([]syntax.Node, 0, len(c.Assigns))
-	for _, as := range c.Assigns {
-		names = append(names, as)
-	}
+	env := a.prefix(c)
 	switch {
 	case program.Kind != Literal:
-		a.uncertain(names, origin{code: StateUnknown, span: program.span, text: program.raw})
+		result := a.run(span, env, args, inShell)
+		for _, as := range c.Assigns {
+			a.lost(as.Name.Value, origin{code: StateUnknown, span: program.span, text: program.raw})
+		}
+		return result
 	case a.posix && specialBuiltins[program.Text]:
-		a.assigns(c.Assigns)
+		a.apply(c.Assigns)
+		return a.run(span, map[string]Value{}, args, inShell)
+	case a.runsHere(program.Text):
+		before := a.st.clone()
+		a.apply(c.Assigns)
+		result := a.run(span, env, args, inShell)
+		for _, as := range c.Assigns {
+			a.st.restore(as.Name.Value, before)
+		}
+		return result
 	}
+	return a.run(span, env, args, inShell)
+}
+
+// runsHere reports a command name that runs text in the shell of the command line itself: a
+// function, or a builtin that reads a script.
+func (a *analyzer) runsHere(name string) bool {
+	_, isFunction := a.st.funcs[name]
+	return isFunction || name == "eval" || name == "source" || name == "."
 }
 
 // prefix is the variables a command sets for itself alone.
@@ -325,10 +354,10 @@ func (a *analyzer) replaced(span Span, env map[string]Value, args []arg) bool {
 	}
 	fn, isFunction := a.st.funcs[args[0].Text]
 	switch {
-	case a.st.aliases[args[0].Text], isFunction && (fn.unsure || a.depth >= maxFunctionDepth):
+	case a.st.aliasAny, a.st.aliases[args[0].Text], isFunction && (fn.unsure || a.depth >= maxFunctionDepth):
 		a.opaque(span, env, args, StateUnknown, AtProgram, args[0])
 	case isFunction:
-		a.callFunction(fn, env)
+		a.callFunction(fn)
 	default:
 		return false
 	}
@@ -354,52 +383,90 @@ func (a *analyzer) callSubsts(c *syntax.CallExpr) {
 	}
 }
 
-// callFunction walks the body of a function the text defines. The variables set before the call
-// hold inside it, and what the body declares local does not reach the caller.
-func (a *analyzer) callFunction(fn function, env map[string]Value) {
+// frame is one call of a function: the variables it declared local, and how many parts that
+// may not run were open when the call began.
+type frame struct {
+	unsure int
+	locals []local
+}
+
+// local is a variable a function declared for itself. It is sure when the declaration ran for
+// certain.
+type local struct {
+	name string
+	sure bool
+}
+
+// callFunction walks the body of a function the text defines, in the text it was defined in.
+// What the body declares local does not reach the caller.
+func (a *analyzer) callFunction(fn function) {
 	before := a.st.clone()
-	scoped := locals(fn.decl.Body)
-	for name, value := range env {
-		scoped = append(scoped, name)
-		if value.Kind == Literal {
-			a.st.set(name, value.Text)
-		} else {
-			a.forget(name)
-		}
-	}
-	saved := a.ctx
+	ctx, src, outer := a.ctx, a.src, a.outer
 	a.ctx.Function = true
+	a.src = fn.src
+	if a.outer == nil {
+		a.outer = fn.outer
+	}
+	call := &frame{unsure: a.unsure}
+	a.frames = append(a.frames, call)
 	a.depth++
 	a.stmt(fn.decl.Body)
 	a.depth--
-	a.ctx = saved
-	for _, name := range scoped {
-		a.st.restore(name, before)
+	a.frames = a.frames[:len(a.frames)-1]
+	a.ctx, a.src, a.outer = ctx, src, outer
+	for _, l := range call.locals {
+		if l.sure {
+			a.st.restore(l.name, before)
+		} else {
+			a.st.forget(l.name)
+		}
 	}
 }
 
-// declare handles declare, local, export, readonly and typeset. An attribute changes what an
-// assignment stores, and a name reference changes which variable it reaches.
+// declare handles declare, local, export, readonly and typeset. The builtin is reported, and
+// its assignments are applied. An attribute changes what an assignment stores, and a name
+// reference changes which variable it reaches.
 func (a *analyzer) declare(c *syntax.DeclClause) status {
 	attributes := ""
+	args := []arg{{Value: Value{Kind: Literal, Text: c.Variant.Value}, span: a.span(c.Variant), raw: c.Variant.Value}}
 	for _, as := range c.Args {
+		a.assignSubsts(as)
 		if as.Naked && as.Name == nil && as.Value != nil {
 			attributes += as.Value.Lit()
 		}
+		args = append(args, arg{Value: Value{Kind: DynamicValue, Text: a.raw(as)}, span: a.span(as), raw: a.raw(as)})
 	}
-	if strings.ContainsAny(attributes, "n") {
+	b := newBuilder(a, a.span(c), map[string]Value{}, args)
+	b.command(args)
+	a.emit(b)
+	if strings.Contains(attributes, "n") {
 		a.st.nameref = true
 	}
+	a.scope(c, attributes)
 	if !strings.ContainsAny(attributes, "inaAluc") {
-		return a.assigns(c.Args)
+		return a.apply(c.Args)
 	}
 	for _, as := range c.Args {
-		a.wordSubsts(as.Value)
 		if as.Name != nil {
+			a.st.attrs[as.Name.Value] = true
 			a.forget(as.Name.Value)
 		}
 	}
 	return unknownStatus
+}
+
+// scope records the variables a declaration makes local to the function being walked.
+func (a *analyzer) scope(c *syntax.DeclClause, attributes string) {
+	makesLocal := c.Variant.Value == "local" || c.Variant.Value == "declare" || c.Variant.Value == "typeset"
+	if len(a.frames) == 0 || !makesLocal || strings.Contains(attributes, "g") {
+		return
+	}
+	call := a.frames[len(a.frames)-1]
+	for _, as := range c.Args {
+		if as.Name != nil {
+			call.locals = append(call.locals, local{name: as.Name.Value, sure: a.unsure == call.unsure})
+		}
+	}
 }
 
 // builder collects one execution.

@@ -71,7 +71,17 @@ func (a *analyzer) origins(w *syntax.Word) []origin {
 // fixed reports whether the text fixes a word: it holds nothing that a command, the files of a
 // directory or a variable without a known value could change.
 func (a *analyzer) fixed(w *syntax.Word) bool {
-	return a.litsFixed(w.Parts) && a.expansionsFixed(w)
+	return a.litsFixed(w.Parts) && a.expansionsFixed(w) && !a.braceTilde(w)
+}
+
+// braceTilde reports a word in which brace expansion could uncover a tilde. Brace expansion
+// comes first, also across quoted parts, and a tilde it uncovers names a user.
+func (a *analyzer) braceTilde(w *syntax.Word) bool {
+	hasBrace := slices.ContainsFunc(w.Parts, func(part syntax.WordPart) bool {
+		lit, ok := part.(*syntax.Lit)
+		return ok && strings.Contains(lit.Value, "{")
+	})
+	return hasBrace && strings.Contains(a.raw(w), "~")
 }
 
 func (a *analyzer) litsFixed(parts []syntax.WordPart) bool {
@@ -88,7 +98,8 @@ func (a *analyzer) litFixed(text string, first bool) bool {
 	switch {
 	case hasGlob(text):
 		return false
-	case a.posix && strings.ContainsAny(text, "{}"):
+	case (a.posix || a.st.options) && strings.ContainsAny(text, "{}"):
+		// POSIX has no brace expansion, and after set or shopt it may be off.
 		return false
 	case strings.Contains(text, "~") && strings.Contains(text, "{"):
 		// Brace expansion comes first, and a tilde it uncovers names a user.
@@ -126,6 +137,10 @@ func (a *analyzer) paramFixed(p *syntax.ParamExp) bool {
 	value, known := a.st.vars[p.Param.Value]
 	// The length of a value, a slice of it and a pattern on it count characters, and what a
 	// character is depends on a locale the text does not hold.
+	if operated(p) && a.st.options {
+		// After set or shopt, an option may change what the operation gives.
+		return false
+	}
 	return known && (!operated(p) || ascii(value))
 }
 
@@ -140,15 +155,17 @@ func operated(p *syntax.ParamExp) bool {
 	return p.Length || p.Width || p.Exp != nil || p.Slice != nil || p.Repl != nil
 }
 
-// nestedQuote reports a quoted part in a word inside an expansion, such as the default of
-// ${X:-'a b'} or the pattern of ${X#"a*"}. Whether such a part is split or matched as a pattern
-// follows rules this package does not model.
+// nestedQuote reports a quoted or escaped part in a word inside an expansion, such as the
+// default of ${X:-'a b'} or ${X:-a\ b}, or the pattern of ${X#"a*"}. Whether such a part is
+// split or matched as a pattern follows rules this package does not model.
 func nestedQuote(p *syntax.ParamExp) bool {
 	found := false
 	syntax.Walk(p, func(n syntax.Node) bool {
-		switch n.(type) {
+		switch n := n.(type) {
 		case *syntax.SglQuoted, *syntax.DblQuoted:
 			found = true
+		case *syntax.Lit:
+			found = found || strings.Contains(n.Value, "\\")
 		}
 		return !found
 	})

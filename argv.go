@@ -84,7 +84,10 @@ func (w *words) value(opt OptionSpec, v arg) {
 	w.b.option(opt.ID, v.Value)
 	if w.head != nil {
 		w.head.last[opt.ID] = v
-		w.head.at[opt.ID] = [2]int{w.start + 1, w.i + 2}
+		if _, seen := w.head.first[opt.ID]; !seen {
+			w.head.first[opt.ID] = v
+			w.head.at[opt.ID] = [2]int{w.start + 1, w.i + 2}
+		}
 	}
 }
 

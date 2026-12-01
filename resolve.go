@@ -35,6 +35,10 @@ type state struct {
 	lost    map[string]origin
 	funcs   map[string]function
 	aliases map[string]bool
+	// attrs holds the variables declared with an attribute: integer, array, case, name reference.
+	attrs map[string]bool
+	// aliasAny: an alias was defined under a name the text does not fix.
+	aliasAny bool
 	// ifs: IFS was assigned or may have been, so the default field splitting does not hold.
 	ifs bool
 	// options: set or shopt ran, so a pipeline may fail on any part and its last part may run
@@ -48,10 +52,14 @@ type state struct {
 type function struct {
 	decl   *syntax.FuncDecl
 	unsure bool
+	// src and outer are the text the definition stands in and, for a nested script, the span
+	// its executions are reported at.
+	src   string
+	outer *Span
 }
 
 func newState(vars map[string]string) state {
-	s := state{vars: map[string]string{}, lost: map[string]origin{}, funcs: map[string]function{}, aliases: map[string]bool{}}
+	s := state{vars: map[string]string{}, lost: map[string]origin{}, funcs: map[string]function{}, aliases: map[string]bool{}, attrs: map[string]bool{}}
 	maps.Copy(s.vars, vars)
 	_, s.ifs = vars["IFS"]
 	return s
@@ -59,7 +67,8 @@ func newState(vars map[string]string) state {
 
 func (s state) clone() state {
 	c := s
-	c.vars, c.lost, c.funcs, c.aliases = maps.Clone(s.vars), maps.Clone(s.lost), maps.Clone(s.funcs), maps.Clone(s.aliases)
+	c.vars, c.lost, c.funcs = maps.Clone(s.vars), maps.Clone(s.lost), maps.Clone(s.funcs)
+	c.aliases, c.attrs = maps.Clone(s.aliases), maps.Clone(s.attrs)
 	return c
 }
 
@@ -96,75 +105,90 @@ func (s state) restore(name string, from state) {
 	}
 }
 
-// assigned lists the variables a part of the text may give a value to.
-func assigned(nodes ...syntax.Node) []string {
-	var names []string
-	for _, node := range nodes {
-		syntax.Walk(node, func(n syntax.Node) bool {
-			switch n := n.(type) {
-			case *syntax.Assign:
-				if n.Name != nil {
-					names = append(names, n.Name.Value)
-				}
-			case *syntax.WordIter:
-				names = append(names, n.Name.Value)
-			case *syntax.CallExpr:
-				names = append(names, readNames(n)...)
-			}
-			return true
-		})
-	}
-	return names
-}
-
-// readNames lists the variables the builtin read fills.
-func readNames(c *syntax.CallExpr) []string {
-	if len(c.Args) == 0 || c.Args[0].Lit() != "read" {
-		return nil
-	}
-	var names []string
-	for _, w := range c.Args[1:] {
-		if name := w.Lit(); name != "" && name[0] != '-' {
-			names = append(names, name)
-		}
-	}
-	return names
-}
-
-func stmtNodes(list []*syntax.Stmt) []syntax.Node {
-	nodes := make([]syntax.Node, 0, len(list))
-	for _, s := range list {
-		nodes = append(nodes, s)
-	}
-	return nodes
-}
-
-// maybe walks statements that may or may not run. What they assign is not known afterwards.
+// maybe walks statements that may or may not run. Whatever they change is not known afterwards.
 func (a *analyzer) maybe(list []*syntax.Stmt, at origin) {
+	before := a.st.clone()
+	a.unsure++
 	a.stmts(list)
-	a.uncertain(stmtNodes(list), at)
+	a.unsure--
+	a.merge(before, at)
 }
 
-// uncertain records that a part of the text may or may not have run: what it assigns is not
-// known, and a function it defines may or may not be the one a later command names.
-func (a *analyzer) uncertain(nodes []syntax.Node, at origin, more ...string) {
-	names := append(assigned(nodes...), more...)
-	for _, name := range names {
-		if name == "IFS" {
-			a.st.ifs = true
+// merge makes the state that holds after a part of the text that may or may not have run. The
+// part has been walked from the state before: every variable and function it left different is
+// not known, with the place where that happened.
+func (a *analyzer) merge(before state, at origin) {
+	after := a.st
+	for name := range before.vars {
+		if value, ok := after.vars[name]; !ok || value != before.vars[name] {
+			a.lost(name, at)
 		}
 	}
-	a.st.lose(names, at)
-	for _, decl := range declared(nodes...) {
-		a.st.funcs[decl.Name.Value] = function{decl: decl, unsure: true}
+	for name := range after.vars {
+		if _, ok := before.vars[name]; !ok {
+			a.lost(name, at)
+		}
+	}
+	mergeFunctions(before, after)
+	for name := range before.aliases {
+		after.aliases[name] = true
+	}
+	for name := range before.attrs {
+		after.attrs[name] = true
 	}
 }
 
-// repeated walks a loop body whose number of runs the text does not fix.
+// mergeFunctions marks as unsure every function that one of two states has and the other has
+// not, or has with another body.
+func mergeFunctions(before, after state) {
+	for name, fn := range before.funcs {
+		if now, ok := after.funcs[name]; !ok || now != fn {
+			fn.unsure = true
+			after.funcs[name] = fn
+		}
+	}
+	for name, fn := range after.funcs {
+		if _, ok := before.funcs[name]; !ok {
+			fn.unsure = true
+			after.funcs[name] = fn
+		}
+	}
+}
+
+// lost makes a variable unknown and records where its value stopped being fixed.
+func (a *analyzer) lost(name string, at origin) {
+	if name == "IFS" {
+		a.st.ifs = true
+	}
+	a.st.lose([]string{name}, at)
+}
+
+// maxProbes bounds the trial walks of loops inside loops.
+const maxProbes = 3
+
+// repeated walks a loop body whose number of runs the text does not fix. A run may start from
+// what an earlier run left, so the body is walked once on trial to learn what it can change, and
+// then for the report from a state in which all of that is unknown.
 func (a *analyzer) repeated(body []*syntax.Stmt, at origin, more ...string) {
-	a.uncertain(stmtNodes(body), at, more...)
+	before := a.st.clone()
+	if a.probes >= maxProbes {
+		a.sourced(nil)
+	} else {
+		reported, steps := len(a.out), a.steps
+		a.probes++
+		a.stmts(body)
+		a.probes--
+		a.out, a.steps = a.out[:reported], steps
+		a.merge(before, at)
+	}
+	for _, name := range more {
+		a.lost(name, at)
+	}
+	entry := a.st.clone()
+	a.unsure++
 	a.stmts(body)
-	a.uncertain(stmtNodes(body), at, more...)
+	a.unsure--
+	a.merge(entry, at)
 }
 
 // originOf is the place of a node, as the reason of a later execution will name it.
@@ -238,7 +262,7 @@ func (a *analyzer) forClause(c *syntax.ForClause) status {
 			a.repeated(c.Do, a.originOf(StepLimit, loop), loop.Name.Value)
 			return unknownStatus
 		}
-		a.st.set(loop.Name.Value, item)
+		a.set(loop.Name.Value, item)
 		a.stmts(c.Do)
 	}
 	return unknownStatus
@@ -268,7 +292,9 @@ func (a *analyzer) binary(c *syntax.BinaryCmd) status {
 		a.isolated(func() { last = a.stmt(c.Y) })
 		a.ctx = saved
 		if a.st.options {
-			a.uncertain([]syntax.Node{c.Y}, a.originOf(StateUnknown, c))
+			// With lastpipe the last part runs in the shell of the text, and what it changes
+			// there is not followed.
+			a.sourced(nil)
 			return unknownStatus
 		}
 		return last
@@ -315,7 +341,8 @@ func (a *analyzer) assign(as *syntax.Assign) status {
 	return a.store(name, as)
 }
 
-// store sets a variable to the value of a plain assignment, when the text fixes that value.
+// store sets a variable to the value of a plain assignment, when the text fixes that value. A
+// variable with an attribute stores something else than what is written.
 func (a *analyzer) store(name string, as *syntax.Assign) status {
 	value := Value{Kind: Literal}
 	if as.Value != nil {
@@ -323,28 +350,54 @@ func (a *analyzer) store(name string, as *syntax.Assign) status {
 	}
 	old, had := a.st.vars[name]
 	switch {
-	case value.Kind != Literal:
+	case value.Kind != Literal, a.st.attrs[name]:
 		a.st.forget(name)
 		return unknownStatus
 	case as.Append && !had:
 		a.st.forget(name)
 	case as.Append:
-		a.st.set(name, old+value.Text)
+		a.set(name, old+value.Text)
 	default:
-		a.st.set(name, value.Text)
+		a.set(name, value.Text)
 	}
 	return okStatus
 }
 
+// set gives a variable a value the text fixes.
+func (a *analyzer) set(name, value string) {
+	if name == "IFS" {
+		a.st.ifs = true
+	}
+	a.st.set(name, value)
+}
+
+// assigns reports the substitutions of assignments and then applies them, in order.
 func (a *analyzer) assigns(list []*syntax.Assign) status {
+	for _, as := range list {
+		a.assignSubsts(as)
+	}
+	return a.apply(list)
+}
+
+func (a *analyzer) assignSubsts(as *syntax.Assign) {
+	a.wordSubsts(as.Value)
+	if as.Array != nil {
+		a.nodeSubsts(as.Array)
+	}
+	if as.Index != nil {
+		a.nodeSubsts(as.Index)
+	}
+}
+
+// apply records what assignments fix, each seeing the ones before it.
+func (a *analyzer) apply(list []*syntax.Assign) status {
 	result := okStatus
 	for _, as := range list {
-		a.wordSubsts(as.Value)
-		if as.Array != nil {
-			a.nodeSubsts(as.Array)
-		}
 		if as.Index != nil {
-			a.nodeSubsts(as.Index)
+			a.effects(as.Index)
+		}
+		if as.Array != nil {
+			a.effects(as.Array)
 		}
 		if st := a.assign(as); !st.known {
 			result = unknownStatus
