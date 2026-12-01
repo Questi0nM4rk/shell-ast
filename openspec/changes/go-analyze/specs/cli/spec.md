@@ -12,8 +12,8 @@ script, a person at a terminal. It adds nothing to what the package reports.
 `shell-ast analyze --shell <name>` SHALL read the whole of standard input as the shell text and,
 with `--json`, print exactly one line on standard output: the envelope of the qsm-stack contract,
 whose `data` holds the executions exactly as the package returns them. Without `--json` it SHALL
-print one line per execution that a person can read. `--spec <file>` MAY be given more than once
-and adds the caller's specs from each file. The verb SHALL start no process and write no file.
+print one line per execution that a person can read. The verb SHALL start no process and write no
+file.
 
 #### Scenario: A command analysed from a pipe
 
@@ -25,6 +25,17 @@ and adds the caller's specs from each file. The verb SHALL start no process and 
 
 - **WHEN** `shell-ast analyze --json` is run without `--shell`
 - **THEN** the outcome is `usage`, exit 2, and the message names `--shell`
+
+### Requirement: A caller's specs come from one file
+
+`--spec <file>` SHALL name one JSON file that holds a list of command specs, added to the built-in
+ones. A file that cannot be read, that is not such a list, or that holds a field the spec format
+does not have SHALL be refused before the text is analysed.
+
+#### Scenario: A spec file with a field that does not exist
+
+- **WHEN** the file holds `[{"program":"tool","dialect":"gnu","nope":1}]`
+- **THEN** the outcome is `failed` and `data.error.code` is `spec-invalid`
 
 ### Requirement: An unreadable text is told apart from a broken tool
 

@@ -4,6 +4,9 @@ package shellast
 // generator of specs_gnu.go can read. Each holds only the options listed here: an option it does
 // not name is reported with the reason unknown-option, never guessed.
 var handSpecs = []Spec{
+	{Program: "echo", Dialect: POSIX, Options: []OptionSpec{
+		{ID: "n", Short: []string{"n"}}, {ID: "e", Short: []string{"e"}}, {ID: "E", Short: []string{"E"}},
+	}},
 	{
 		Program: "git", Dialect: GNU,
 		Options: []OptionSpec{

@@ -76,12 +76,12 @@ line names its files and its proof.
 
 ## 6. The binary and the front page
 
-- [ ] 6.1 `cmd/shell-ast` with the kit, `qsm.json`, verbs `analyze` and `doctor`, `--spec`.
+- [x] 6.1 `cmd/shell-ast` with the kit, `qsm.json`, verbs `analyze` and `doctor`, `--spec`.
       Blocked by 5.1. Proof: rows of the cli spec; `qsm-stack probe .` is `ok`.
-- [ ] 6.2 The second corpus test: build the binary once, feed every row through
+- [x] 6.2 The second corpus test: build the binary once, feed every row through
       `analyze --json`, compare with the package's result. Proof: same count of rows as the
       package test, all pass.
-- [ ] 6.3 `README.md`: the section "Why it exists" first, then "What you get" with examples whose
+- [x] 6.3 `README.md`: the section "Why it exists" first, then "What you get" with examples whose
       output is pasted from the binary, then the contract. The old content moves below under
       "The TypeScript package (frozen)". Proof: each example's command is run and its output
       matches the page.

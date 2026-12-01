@@ -213,6 +213,21 @@ otherwise.
 - **The specs of eleven GNU tools are generated from `--help`** by `tools/genspecs.py`, and for
   each tool the count of long options equals the count in the help text. `git` is written by hand.
 
+### What applying group 6 fixed
+
+- **One spec file, not several.** The kit's flags hold one value per name, so `--spec` names one
+  JSON file with a list of specs. The delta spec of `cli` says so.
+- **The binary cannot be given variables.** `Options.Vars` has no flag. The two corpus rows that
+  give variables go through the package only; the other 96 go through the built binary and must
+  match the package byte for byte.
+- **The binary is built to `dist/shell-ast`.** `dist/` is ignored by git and also holds the
+  tracked files of the TypeScript build; the binary is not tracked.
+- **The kit has no import rule from `init` in an existing repository.** The `kit` rule (standard
+  library only) and two exclusions for `cmd/` (a file the caller names, a subprocess in a test)
+  are added to `.golangci.json` by hand. No suppression comment is used anywhere in the Go code.
+- **Measured.** One call of the binary on `rm -rf build`: about 3 ms (10 calls in 33 ms). The
+  binary is 5.6 MB. The benchmark over the corpus is in `fuzz_test.go`.
+
 ## Risks / Trade-offs
 
 - **The known-state flag is the heart and the easiest place to be wrong in the unsafe direction.**

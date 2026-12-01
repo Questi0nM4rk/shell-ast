@@ -90,6 +90,15 @@
               "github.com/google/go-cmp$",
               "github.com/google/go-cmp/"
             ]
+          },
+          "kit": {
+            "list-mode": "strict",
+            "files": [
+              "**/internal/kit/**"
+            ],
+            "allow": [
+              "$gostd"
+            ]
           }
         }
       },
@@ -144,6 +153,20 @@
             "forbidigo"
           ],
           "text": "\\(qsm-stack pure\\)"
+        },
+        {
+          "path": "(^|/)cmd/",
+          "linters": [
+            "gosec"
+          ],
+          "text": "G304"
+        },
+        {
+          "path": "(^|/)cmd/.*_test\\.go$",
+          "linters": [
+            "gosec"
+          ],
+          "text": "G204"
         }
       ]
     },
