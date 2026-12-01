@@ -25,6 +25,7 @@ type analyzer struct {
 	depth int
 	steps int
 	st    state
+	specs specSet
 }
 
 func parse(text, shell string) (*syntax.File, error) {
@@ -339,17 +340,28 @@ func (b *builder) option(name string, values ...Value) {
 	b.exec.Options[name] = use
 }
 
-// command fills the program and the words of a command that has no spec.
+// command fills the program and the words of a command.
 func (b *builder) command(args []arg) {
 	if args[0].Kind != Literal {
 		b.opaque = true
 		b.reason(DynamicProgram, AtProgram, args[0])
-	} else {
-		b.exec.Program = path.Base(args[0].Text)
-		b.nospec = true
-		b.reason(NoSpecReason, AtProgram, args[0])
+		b.unspecified(args[1:])
+		return
 	}
-	for _, v := range args[1:] {
+	b.exec.Program = path.Base(args[0].Text)
+	if spec, ok := b.a.specs.find(b.exec.Program); ok {
+		b.specified(spec, args[1:])
+		return
+	}
+	b.nospec = true
+	b.reason(NoSpecReason, AtProgram, args[0])
+	b.unspecified(args[1:])
+}
+
+// unspecified keeps the words of a command without a spec as written: a word that starts with a
+// dash is an option under its own text, and nothing is claimed about values.
+func (b *builder) unspecified(args []arg) {
+	for _, v := range args {
 		if v.Kind == Literal && len(v.Text) > 1 && strings.HasPrefix(v.Text, "-") {
 			b.option(v.Text)
 			continue

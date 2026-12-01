@@ -14,9 +14,13 @@ func Analyze(text string, opts Options) ([]Execution, error) {
 	if err != nil {
 		return nil, err
 	}
+	specs, specErr := newSpecSet(opts.Specs)
+	if specErr != nil {
+		return nil, specErr
+	}
 	a := &analyzer{
 		src: text, posix: opts.Shell == "posix", out: []Execution{},
-		funcs: map[string]*syntax.FuncDecl{}, st: newState(opts.Vars),
+		funcs: map[string]*syntax.FuncDecl{}, st: newState(opts.Vars), specs: specs,
 	}
 	a.stmts(file.Stmts)
 	return a.out, nil

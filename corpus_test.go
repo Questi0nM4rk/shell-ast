@@ -14,7 +14,7 @@ import (
 
 // corpusGroup is the task group of openspec/changes/go-analyze/tasks.md the code has reached.
 // A row of testdata/corpus.jsonl is active when its "since" is not above it.
-const corpusGroup = 3
+const corpusGroup = 4
 
 type wantExec struct {
 	Program     *string             `json:"program"`
@@ -35,6 +35,7 @@ type wantError struct {
 	Code   string `json:"code"`
 	Line   int    `json:"line"`
 	Column int    `json:"column"`
+	Path   string `json:"path"`
 }
 
 type corpusRow struct {
@@ -43,6 +44,7 @@ type corpusRow struct {
 	Src   string            `json:"src"`
 	Shell string            `json:"shell"`
 	Vars  map[string]string `json:"vars"`
+	Specs []shellast.Spec   `json:"specs"`
 	Text  string            `json:"text"`
 	Want  []wantExec        `json:"want"`
 	Error *wantError        `json:"error"`
@@ -190,7 +192,7 @@ func checkRow(t *testing.T, row corpusRow, got []shellast.Execution, err error) 
 		if !errors.As(err, &e) {
 			return []string{fmt.Sprintf("want error %s, got %v", row.Error.Code, err)}
 		}
-		gotErr := wantError{Code: string(e.Code), Line: e.Line, Column: e.Column}
+		gotErr := wantError{Code: string(e.Code), Line: e.Line, Column: e.Column, Path: e.Path}
 		if gotErr != *row.Error {
 			return []string{fmt.Sprintf("want error %+v, got %+v", *row.Error, gotErr)}
 		}
@@ -227,7 +229,7 @@ func TestCorpus(t *testing.T) {
 		}
 		active++
 		t.Run(row.ID, func(t *testing.T) {
-			got, err := shellast.Analyze(row.Text, shellast.Options{Shell: row.Shell, Vars: row.Vars})
+			got, err := shellast.Analyze(row.Text, shellast.Options{Shell: row.Shell, Vars: row.Vars, Specs: row.Specs})
 			for _, problem := range checkRow(t, row, got, err) {
 				t.Errorf("%q: %s", row.Text, problem)
 			}

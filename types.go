@@ -129,6 +129,9 @@ type Options struct {
 	Shell string `json:"shell"`
 	// Vars are the only variables whose values are known at the start.
 	Vars map[string]string `json:"vars,omitempty"`
+	// Specs are added over the built-in command specs. A spec replaces the built-in spec of the
+	// same program whole.
+	Specs []Spec `json:"specs,omitempty"`
 }
 
 // ErrorCode names why a call returned no analysis. The list is closed.

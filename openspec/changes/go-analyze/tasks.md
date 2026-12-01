@@ -50,13 +50,13 @@ line names its files and its proof.
 
 ## 4. Specs and option names
 
-- [ ] 4.1 `Spec` and its validation, one function for built-in and caller's sets. Proof: rows of
+- [x] 4.1 `Spec` and its validation, one function for built-in and caller's sets. Proof: rows of
       command-specs "A caller's spec" including the refused spec with its field path.
-- [ ] 4.2 `argv.go`: clusters, attached and separate values, long options with `=`, `--`,
+- [x] 4.2 `argv.go`: clusters, attached and separate values, long options with `=`, `--`,
       stop or permute by dialect, subcommands. Blocked by 4.1. Proof: rows of "Every spelling",
       "The end of options", "Subcommands".
-- [ ] 4.3 Prefixes for `gnu`, `no-spec`, `unknown-option`. Proof: rows of those three requirements.
-- [ ] 4.4 Specs for the programs the corpus names (`rm`, `git`, `curl`, and what the carried rows
+- [x] 4.3 Prefixes for `gnu`, `no-spec`, `unknown-option`. Proof: rows of those three requirements.
+- [x] 4.4 Specs for the programs the corpus names (`rm`, `git`, `curl`, and what the carried rows
       need). Proof: every corpus row that names a program without a wrapper is active and passes.
 
 ## 5. Wrappers
