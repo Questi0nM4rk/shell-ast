@@ -61,15 +61,17 @@ line names its files and its proof.
 
 ## 5. Wrappers
 
-- [ ] 5.1 `unwrap.go` with the five kinds of nested command; `sudo`, `env`, `sh -c`, `xargs`,
+- [x] 5.1 `unwrap.go` with the five kinds of nested command; `sudo`, `env`, `sh -c`, `xargs`,
       `find -exec` first. Blocked by 4.2. Proof: rows of analyze "A wrapper is seen through" and
       "Nothing that can run is left out".
-- [ ] 5.2 The split of `env -S` by env's own rules, with `tests/fixtures/env-split.jsonl` moved to
+- [x] 5.2 The split of `env -S` by env's own rules, with `tests/fixtures/env-split.jsonl` moved to
       `testdata/words/env-split.jsonl` unchanged. Proof: all 37 recorded lines pass.
-- [ ] 5.3 The remaining wrappers of `src/wrappers/registry.ts` as specs, each with its rows carried
-      from the TypeScript tests. Proof: the count of rows carried and of rows dropped, with the
-      reason for each dropped group, in the commit message.
-- [ ] 5.4 A shell reading its script from standard input at the end of a pipe: `stdin-script`.
+- [ ] 5.3 The remaining wrappers of `src/wrappers/registry.ts` as specs with whole option tables.
+      Done: 17 of 66 are read in full. Open: 38 are reported as opaque whenever they appear
+      (`opaqueWrappers` in `unwrap_specs.go`), which hides nothing and sees through nothing. Each
+      needs its option table, from `--help` where it is a table and by hand where it is not, and
+      rows. 11 are not carried; design.md says why. Proof when done: the list is empty.
+- [x] 5.4 A shell reading its script from standard input at the end of a pipe: `stdin-script`.
       Proof: the `curl example.com | sh` row.
 
 ## 6. The binary and the front page

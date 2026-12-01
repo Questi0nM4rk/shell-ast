@@ -19,7 +19,7 @@ func Analyze(text string, opts Options) ([]Execution, error) {
 		return nil, specErr
 	}
 	a := &analyzer{
-		src: text, posix: opts.Shell == "posix", out: []Execution{},
+		src: text, shell: opts.Shell, posix: opts.Shell == "posix", out: []Execution{},
 		funcs: map[string]*syntax.FuncDecl{}, st: newState(opts.Vars), specs: specs,
 	}
 	a.stmts(file.Stmts)

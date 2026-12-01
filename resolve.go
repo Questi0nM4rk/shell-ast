@@ -25,6 +25,7 @@ var (
 type origin struct {
 	code ReasonCode
 	span Span
+	text string
 }
 
 // state is what the text has fixed so far: the variables whose values are known, and for a
@@ -123,11 +124,20 @@ func (a *analyzer) repeated(body []*syntax.Stmt, at origin, more ...string) {
 	a.st.lose(names, at)
 }
 
+// originOf is the place of a node, as the reason of a later execution will name it.
+func (a *analyzer) originOf(code ReasonCode, node syntax.Node) origin {
+	return a.originBetween(code, node.Pos(), node.End())
+}
+
+func (a *analyzer) originBetween(code ReasonCode, from, to syntax.Pos) origin {
+	return origin{code: code, span: a.report(from, to), text: a.src[from.Offset():to.Offset()]}
+}
+
 func (a *analyzer) listOrigin(list []*syntax.Stmt) origin {
 	if len(list) == 0 {
 		return origin{code: StateUnknown}
 	}
-	return origin{code: StateUnknown, span: Span{Start: a.span(list[0]).Start, End: a.stmtSpan(list[len(list)-1]).End}}
+	return a.originBetween(StateUnknown, list[0].Pos(), a.stmtEnd(list[len(list)-1]))
 }
 
 func (a *analyzer) ifClause(c *syntax.IfClause) status {
@@ -170,17 +180,17 @@ func (a *analyzer) forClause(c *syntax.ForClause) status {
 	loop, ok := c.Loop.(*syntax.WordIter)
 	if !ok {
 		a.nodeSubsts(c.Loop)
-		a.repeated(c.Do, origin{code: StateUnknown, span: a.span(c.Loop)})
+		a.repeated(c.Do, a.originOf(StateUnknown, c.Loop))
 		return unknownStatus
 	}
 	items, fixed := a.items(loop)
 	if !fixed {
-		a.repeated(c.Do, origin{code: StateUnknown, span: a.span(loop)}, loop.Name.Value)
+		a.repeated(c.Do, a.originOf(StateUnknown, loop), loop.Name.Value)
 		return unknownStatus
 	}
 	for _, item := range items {
 		if a.steps >= maxSteps {
-			a.repeated(c.Do, origin{code: StepLimit, span: a.span(loop)}, loop.Name.Value)
+			a.repeated(c.Do, a.originOf(StepLimit, loop), loop.Name.Value)
 			return unknownStatus
 		}
 		a.st.set(loop.Name.Value, item)
@@ -216,7 +226,7 @@ func (a *analyzer) binary(c *syntax.BinaryCmd) status {
 	}
 	left := a.stmt(c.X)
 	if !left.known {
-		a.maybe([]*syntax.Stmt{c.Y}, origin{code: StateUnknown, span: a.stmtSpan(c.X)})
+		a.maybe([]*syntax.Stmt{c.Y}, a.originBetween(StateUnknown, c.X.Pos(), a.stmtEnd(c.X)))
 		return unknownStatus
 	}
 	if left.ok == (c.Op == syntax.AndStmt) {
@@ -297,7 +307,7 @@ func (a *analyzer) builtin(args []arg) (status, bool) {
 		for _, v := range args[1:] {
 			a.st.forget(v.Text)
 		}
-	case "eval", "source", ".":
+	case "source", ".":
 		a.st.forgetAll()
 	}
 	return unknownStatus, false
@@ -356,10 +366,10 @@ func testBinary(left, op, right string) status {
 	return unknownStatus
 }
 
-// stmtSpan is the span of a statement without the separator that ends it.
-func (a *analyzer) stmtSpan(s *syntax.Stmt) Span {
+// stmtEnd is the end of a statement without the separator that ends it.
+func (a *analyzer) stmtEnd(s *syntax.Stmt) syntax.Pos {
 	if s.Cmd == nil {
-		return a.span(s)
+		return s.End()
 	}
-	return Span{Start: a.span(s).Start, End: a.span(s.Cmd).End}
+	return s.Cmd.End()
 }

@@ -60,7 +60,18 @@ func BuiltinSpecs() []Spec { return builtinSpecs() }
 
 // builtinSpecs is the set every call starts from.
 func builtinSpecs() []Spec {
-	out := make([]Spec, 0, len(gnuSpecs)+len(handSpecs))
+	out := make([]Spec, 0, len(gnuSpecs)+len(handSpecs)+len(wrapperOptions)+len(shellSpecs)+len(opaqueWrappers))
 	out = append(out, gnuSpecs...)
-	return append(out, handSpecs...)
+	out = append(out, handSpecs...)
+	for _, s := range wrapperOptions {
+		runs := wrapperRuns[s.Program]
+		s.Runs = &runs
+		out = append(out, s)
+	}
+	out = append(out, shellSpecs...)
+	out = append(out, plainWrappers...)
+	for _, name := range opaqueWrappers {
+		out = append(out, Spec{Program: name, Dialect: POSIX, Runs: &Runs{Kind: RunsOpaque}})
+	}
+	return out
 }

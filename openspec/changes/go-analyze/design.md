@@ -181,6 +181,38 @@ otherwise.
   execution invents no word, and only an opaque execution has no program. Its first run found a
   crash on `()0`, a function without a name; the input is kept under `testdata/fuzz/`.
 
+### What applying groups 4 and 5 fixed
+
+- **A wrapper is not an execution of its own.** `sudo rm x` reports `rm` with `sudo` in its
+  wrapper list, and no execution for `sudo`. A wrapper is reported itself in three cases: it has
+  no command (`sudo -l`), an option says it runs nothing (`env --version rm x`, `command -v rm`),
+  or what it runs is not fixed, and then it is the opaque execution. `find` is the exception: it
+  does work of its own, so it is reported beside the commands of its clauses.
+- **An option table must be whole before a wrapper is seen through.** The TypeScript registry
+  listed only the options that take a value and skipped every other one as a flag. That is a
+  guess: an option it does not know may take the next word. Here an option the spec does not name
+  makes the nested execution opaque, so a wrapper needs every option. The tables of `sudo`, `env`,
+  `timeout`, `nice`, `nohup`, `stdbuf`, `setsid`, `chroot` and `xargs` are generated from their
+  own `--help`. A short option that two options of one program share (`sudo -h` is help and host)
+  is left out of both, because the text cannot tell which is meant.
+- **What is carried from the registry of 66 wrappers.** Read in full: 17, the nine above, the
+  shells `sh`, `bash`, `dash`, `ash`, and `eval`, `builtin`, `command`, `exec`. Reported as opaque
+  whenever they appear, until their option tables are written: 38 (`unwrap_specs.go` lists them).
+  Not carried as wrappers: 11. `time` is a clause of the grammar and is walked as one. `-`, `--`,
+  `noglob`, `nocorrect` and `repeat` are zsh, which this change does not read. `npm`, `npx`,
+  `pnpm`, `yarn` and `bunx` are ordinary programs without a spec: what a package script runs is
+  not in the text, and `no-spec` already says the report is not exact.
+- **A nested script is reported at the span of the word that held it.** Its own offsets mean
+  nothing in the analysed text. The text of each reason is still the text inside the script.
+- **A new shell starts with no known variable.** `X=1; sh -c 'echo $X'` reports `$X` as dynamic:
+  whether `X` is exported is not something the text of the script fixes. `eval` runs in the shell
+  of the text and sees its variables; when its script is not fixed, nothing is known afterwards.
+- **`env -S` is split in Go by the rules recorded from GNU env 9.12.** The 37 recorded strings of
+  `tests/fixtures/env-split.jsonl` are copied to `testdata/words/`, not moved: the frozen
+  TypeScript test still reads the old path.
+- **The specs of eleven GNU tools are generated from `--help`** by `tools/genspecs.py`, and for
+  each tool the count of long options equals the count in the help text. `git` is written by hand.
+
 ## Risks / Trade-offs
 
 - **The known-state flag is the heart and the easiest place to be wrong in the unsafe direction.**

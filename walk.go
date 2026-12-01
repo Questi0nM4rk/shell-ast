@@ -17,6 +17,7 @@ const maxFunctionDepth = 10
 // analyzer walks one parsed text in the order the shell would run it.
 type analyzer struct {
 	src   string
+	shell string
 	posix bool
 	out   []Execution
 	ctx   Context
@@ -26,6 +27,12 @@ type analyzer struct {
 	steps int
 	st    state
 	specs specSet
+	via   []Via
+	// outer is set while the text of a nested script is walked: every span reported from it is
+	// the span of the word that held the script.
+	outer *Span
+	// more is set by a wrapper that adds operands the text does not hold, for the next execution.
+	more *arg
 }
 
 func parse(text, shell string) (*syntax.File, error) {
@@ -100,7 +107,7 @@ func (a *analyzer) cmd(c syntax.Command) status {
 	case *syntax.CaseClause:
 		a.wordSubsts(c.Word)
 		for _, item := range c.Items {
-			a.maybe(item.Stmts, origin{code: StateUnknown, span: a.span(c.Word)})
+			a.maybe(item.Stmts, a.originOf(StateUnknown, c.Word))
 		}
 		return unknownStatus
 	default:
@@ -177,25 +184,31 @@ func (a *analyzer) substitution(list []*syntax.Stmt) {
 type arg struct {
 	Value
 	span    Span
+	raw     string
 	origins []origin
 }
 
-func (a *analyzer) span(n syntax.Node) Span {
-	return Span{Start: int(n.Pos().Offset()), End: int(n.End().Offset())}
+// report is the span a reason or an execution names for a range of the text being walked.
+func (a *analyzer) report(from, to syntax.Pos) Span {
+	if a.outer != nil {
+		return *a.outer
+	}
+	return Span{Start: int(from.Offset()), End: int(to.Offset())}
 }
 
+func (a *analyzer) span(n syntax.Node) Span { return a.report(n.Pos(), n.End()) }
+
 func (a *analyzer) raw(n syntax.Node) string {
-	s := a.span(n)
-	return a.src[s.Start:s.End]
+	return a.src[n.Pos().Offset():n.End().Offset()]
 }
 
 // args are the words of a command after the shell has split and expanded them.
 func (a *analyzer) args(words []*syntax.Word) []arg {
 	out := make([]arg, 0, len(words))
 	for _, w := range words {
-		span, origins := a.span(w), a.origins(w)
+		span, raw, origins := a.span(w), a.raw(w), a.origins(w)
 		for _, v := range a.fields(w) {
-			out = append(out, arg{Value: v, span: span, origins: origins})
+			out = append(out, arg{Value: v, span: span, raw: raw, origins: origins})
 		}
 	}
 	return out
@@ -210,28 +223,50 @@ func (a *analyzer) call(c *syntax.CallExpr) status {
 		a.callSubsts(c)
 		return unknownStatus
 	}
-	if a.callFunction(args[0]) {
-		a.callSubsts(c)
-		return unknownStatus
-	}
-	result, silent := a.builtin(args)
-	if !silent {
-		a.emit(c, args)
-	}
+	result := a.run(a.span(c), a.prefix(c), args)
 	a.callSubsts(c)
 	return result
 }
 
-func (a *analyzer) emit(c *syntax.CallExpr, args []arg) {
-	b := newBuilder(a, c, args)
+// prefix is the variables a command sets for itself alone.
+func (a *analyzer) prefix(c *syntax.CallExpr) map[string]Value {
+	env := map[string]Value{}
 	for _, as := range c.Assigns {
 		value := Value{Kind: Literal}
 		if as.Value != nil {
 			value = a.single(as.Value)
 		}
-		b.exec.Env[as.Name.Value] = value
+		env[as.Name.Value] = value
 	}
+	return env
+}
+
+// run reports one command given as words: a function body, a builtin, the command a wrapper
+// runs, or the command itself.
+func (a *analyzer) run(span Span, env map[string]Value, args []arg) status {
+	if a.callFunction(args[0]) {
+		return unknownStatus
+	}
+	result, silent := a.builtin(args)
+	if silent {
+		return result
+	}
+	if spec, ok := a.wrapperSpec(args[0]); ok {
+		a.unwrap(span, env, spec, args)
+		return unknownStatus
+	}
+	b := newBuilder(a, span, env, args)
 	b.command(args)
+	a.emit(b)
+	return result
+}
+
+func (a *analyzer) emit(b *builder) {
+	if a.more != nil {
+		index := len(b.exec.Operands)
+		b.reason(DynamicWord, AtOperand, *a.more).Index = &index
+		a.more = nil
+	}
 	a.out = append(a.out, b.finish())
 	a.steps++
 }
@@ -268,18 +303,18 @@ type builder struct {
 	nospec bool
 }
 
-func newBuilder(a *analyzer, c *syntax.CallExpr, args []arg) *builder {
+func newBuilder(a *analyzer, span Span, env map[string]Value, args []arg) *builder {
 	b := &builder{a: a, exec: Execution{
 		Subcommand: []string{},
 		Options:    map[string]OptionUse{},
 		Operands:   []Value{},
 		Argv:       make([]Value, 0, len(args)),
-		Via:        []Via{},
+		Via:        append([]Via{}, a.via...),
 		IO:         IO{Reads: []Value{}, Writes: []Value{}, Appends: []Value{}},
-		Env:        map[string]Value{},
+		Env:        env,
 		Context:    a.ctx,
 		Reasons:    []Reason{},
-		Span:       Span{Start: args[0].span.Start, End: a.span(c).End},
+		Span:       Span{Start: args[0].span.Start, End: span.End},
 	}}
 	for _, v := range args {
 		b.exec.Argv = append(b.exec.Argv, v.Value)
@@ -310,15 +345,13 @@ func (b *builder) redirect(r *syntax.Redirect) {
 	}
 }
 
-func (b *builder) text(s Span) string { return b.a.src[s.Start:s.End] }
-
 // reason records why the execution is not exact. The places where a needed variable stopped
 // being fixed come first, because they come first in the text.
 func (b *builder) reason(code ReasonCode, at Place, v arg) *Reason {
 	for _, o := range v.origins {
-		b.exec.Reasons = append(b.exec.Reasons, Reason{Code: o.code, Span: o.span, Text: b.text(o.span), At: AtCondition})
+		b.exec.Reasons = append(b.exec.Reasons, Reason{Code: o.code, Span: o.span, Text: o.text, At: AtCondition})
 	}
-	b.exec.Reasons = append(b.exec.Reasons, Reason{Code: code, Span: v.span, Text: b.text(v.span), At: at})
+	b.exec.Reasons = append(b.exec.Reasons, Reason{Code: code, Span: v.span, Text: v.raw, At: at})
 	return &b.exec.Reasons[len(b.exec.Reasons)-1]
 }
 

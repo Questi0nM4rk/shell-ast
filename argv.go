@@ -9,7 +9,8 @@ type words struct {
 	spec Spec
 	args []arg
 	i    int
-	done bool // every later word is an operand
+	done bool  // every later word is an operand
+	head *head // set while the own words of a wrapper are read
 }
 
 // specified fills the words of a command whose program has a spec.
@@ -34,6 +35,10 @@ func (w *words) word(v arg) {
 }
 
 func (w *words) operand(v arg) {
+	if w.head != nil {
+		w.head.own(w, v)
+		return
+	}
 	if !w.done && v.Kind == Literal {
 		if sub, ok := w.spec.subcommand(v.Text); ok {
 			w.spec = sub
@@ -65,19 +70,32 @@ func (w *words) next(opt OptionSpec, from arg) {
 	if value.Kind != Literal {
 		w.b.reason(DynamicWord, AtOption, value)
 	}
-	w.b.option(opt.ID, value.Value)
+	w.value(opt, value)
+}
+
+// value records the value of an option, and for a wrapper the word that gave it.
+func (w *words) value(opt OptionSpec, v arg) {
+	w.b.option(opt.ID, v.Value)
+	if w.head != nil {
+		w.head.last[opt.ID] = v
+	}
+}
+
+// attached is a value written in the same word as its option.
+func attached(from arg, text string) arg {
+	return arg{Value: Value{Kind: Literal, Text: text}, span: from.span, raw: from.raw}
 }
 
 func (w *words) long(v arg) {
-	name, value, attached := strings.Cut(v.Text[2:], "=")
+	name, value, isAttached := strings.Cut(v.Text[2:], "=")
 	opt, found, unique := w.spec.long(name)
 	switch {
 	case !unique:
 		w.unknown(AmbiguousAbbrev, v)
-	case !found, attached && opt.Value == None:
+	case !found, isAttached && opt.Value == None:
 		w.unknown(UnknownOption, v)
-	case attached:
-		w.b.option(opt.ID, Value{Kind: Literal, Text: value})
+	case isAttached:
+		w.value(opt, attached(v, value))
 	case opt.Value == Required:
 		w.next(opt, v)
 	default:
@@ -100,7 +118,7 @@ func (w *words) cluster(v arg) {
 			w.b.option(opt.ID)
 			continue
 		case rest != "":
-			w.b.option(opt.ID, Value{Kind: Literal, Text: rest})
+			w.value(opt, attached(v, rest))
 		default:
 			w.next(opt, v)
 		}

@@ -48,6 +48,8 @@ type Spec struct {
 	Dialect     Dialect      `json:"dialect"`
 	Options     []OptionSpec `json:"options,omitempty"`
 	Subcommands []Spec       `json:"subcommands,omitempty"`
+	// Runs is set for a program that runs another command.
+	Runs *Runs `json:"runs,omitempty"`
 }
 
 func invalid(pathTo, format string, args ...any) *Error {
@@ -72,6 +74,9 @@ func (s Spec) validate(at string) *Error {
 		if err := sub.validate(fmt.Sprintf("%s.subcommands[%d]", at, i)); err != nil {
 			return err
 		}
+	}
+	if s.Runs != nil {
+		return s.Runs.validate(at+".runs", s)
 	}
 	return nil
 }
