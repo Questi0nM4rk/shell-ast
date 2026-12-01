@@ -1,0 +1,8 @@
+{
+  "hooks": {
+    "pre-commit": ["checks"],
+    "pre-push": ["checks"]
+  },
+  "languages": ["go"],
+  "profile": "strict"
+}

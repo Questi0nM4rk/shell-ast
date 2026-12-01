@@ -1,0 +1,159 @@
+{
+  "linters": {
+    "enable": [
+      "depguard",
+      "forbidigo",
+      "copyloopvar",
+      "durationcheck",
+      "errname",
+      "errorlint",
+      "exhaustive",
+      "forcetypeassert",
+      "gochecknoinits",
+      "gocritic",
+      "gosec",
+      "misspell",
+      "musttag",
+      "nilerr",
+      "nilnil",
+      "nolintlint",
+      "predeclared",
+      "revive",
+      "unconvert",
+      "unparam",
+      "wastedassign"
+    ],
+    "settings": {
+      "depguard": {
+        "rules": {
+          "library": {
+            "list-mode": "strict",
+            "files": [
+              "$all",
+              "!$test",
+              "!**/cmd/**",
+              "!**/processor/**"
+            ],
+            "allow": [
+              "$gostd",
+              "github.com/Questi0nM4rk/shell-ast$",
+              "github.com/Questi0nM4rk/shell-ast/",
+              "mvdan.cc/sh/v3$",
+              "mvdan.cc/sh/v3/"
+            ],
+            "deny": [
+              {
+                "pkg": "os",
+                "desc": "the library reads, runs and opens nothing"
+              },
+              {
+                "pkg": "os/exec",
+                "desc": "the library reads, runs and opens nothing"
+              },
+              {
+                "pkg": "net$",
+                "desc": "the library reads, runs and opens nothing"
+              },
+              {
+                "pkg": "net/http",
+                "desc": "the library reads, runs and opens nothing"
+              },
+              {
+                "pkg": "syscall",
+                "desc": "the library reads, runs and opens nothing"
+              },
+              {
+                "pkg": "unsafe",
+                "desc": "the library reads, runs and opens nothing"
+              },
+              {
+                "pkg": "plugin",
+                "desc": "the library reads, runs and opens nothing"
+              },
+              {
+                "pkg": "math/rand",
+                "desc": "the library reads, runs and opens nothing"
+              }
+            ]
+          },
+          "library-tests": {
+            "list-mode": "strict",
+            "files": [
+              "$test",
+              "!**/cmd/**",
+              "!**/processor/**"
+            ],
+            "allow": [
+              "$gostd",
+              "github.com/Questi0nM4rk/shell-ast$",
+              "github.com/Questi0nM4rk/shell-ast/",
+              "github.com/google/go-cmp$",
+              "github.com/google/go-cmp/"
+            ]
+          }
+        }
+      },
+      "forbidigo": {
+        "analyze-types": true,
+        "forbid": [
+          {
+            "pattern": "^time\\.(Now|Since|Until)$",
+            "msg": "a pure library reads no clock (qsm-stack pure)"
+          },
+          {
+            "pattern": "^panic$",
+            "msg": "a pure library returns an error, it does not panic (qsm-stack pure)"
+          },
+          {
+            "pattern": "^(fmt\\.Print(|f|ln)|print|println)$"
+          }
+        ]
+      },
+      "errcheck": {
+        "check-type-assertions": true,
+        "check-blank": true
+      },
+      "govet": {
+        "enable-all": true,
+        "disable": [
+          "fieldalignment"
+        ]
+      },
+      "nolintlint": {
+        "require-explanation": true,
+        "require-specific": true
+      },
+      "staticcheck": {
+        "checks": [
+          "all"
+        ]
+      }
+    },
+    "exclusions": {
+      "rules": [
+        {
+          "path": "(^|/)cmd/",
+          "linters": [
+            "forbidigo"
+          ],
+          "text": "\\(qsm-stack pure\\)"
+        },
+        {
+          "path": "_test\\.go$",
+          "linters": [
+            "forbidigo"
+          ],
+          "text": "\\(qsm-stack pure\\)"
+        }
+      ]
+    },
+    "default": "standard"
+  },
+  "version": "2",
+  "formatters": {
+    "enable": [
+      "gofumpt",
+      "goimports"
+    ]
+  }
+}
