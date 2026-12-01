@@ -28,7 +28,7 @@ in this repository, now that qsm-stack can hold a Go project.
   at `0.9.0-beta.0`, until hook-kit moves to the Go package; a later change deletes them.
 
 Out of this change: allow or deny decisions, the meaning of a command ("`git push --force` is
-dangerous"), running a command to learn its output, an operating system sandbox, specs for programs
+dangerous"), running the text in a micro virtual machine (the next change, `run-in-mvm`), specs for programs
 beyond the wrappers and the programs the conformance corpus names, and the deletion of the
 TypeScript tree.
 
@@ -81,8 +81,12 @@ reopens the lines named.
    answer: an error for the whole text. Reopens: command-specs "An option the spec does not name".
 3. **Which programs get a spec now.** Recommended: the 66 wrappers of today's registry and the
    programs the conformance corpus names. Everything else is `no-spec`. Reopens: task group 4.
-4. **Learning the output of `$(...)` by running it.** Recommended: not in this change and never
-   inside this package. A caller-supplied resolver is a later change with its own spec.
+4. **Learning what a text does by running it.** Decided by the owner on 2026-12-01: it becomes a
+   feature of shell-ast, an option of the analysis that runs the text inside a micro virtual
+   machine and reports what it did, accepted as slow (a start of about one second is fine). It is
+   the next change of this epic, `run-in-mvm`, with its own spec, written after a spike has
+   measured the start time on the owner's machine. This change keeps the call pure and adds
+   nothing for it: the pure core must exist first, and the new option is added beside it.
 
 ## Critiques
 
@@ -115,4 +119,4 @@ reopens the lines named.
 - "A caller-supplied spec set is a feature nobody asked for today." Waived: hook-kit needs it for
   custom wrappers on day one, and it is the same code path as the built-in set.
 - "mksh and zsh." Cut, see decision 1.
-- "A resolver hook for `$(...)`." Cut, see decision 4.
+- "Running the text in a virtual machine." Moved to its own change, see decision 4.
