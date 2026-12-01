@@ -10,6 +10,28 @@ Guidance for Claude Code working in this repo.
 
 This is the bottom layer. Consumers: `hook-kit` (rules + per-tool knowledge), `ai-guardrails` (policy bundles), plus any other tool that needs to understand commands before they execute.
 
+## What we build and what we do not
+
+shell-ast is a shell explainer. It reads the text of a shell command and says which programs would
+run, with which options and operands and through which wrappers. Where the text does not fix it, it
+says so, with a code and the place. The package is being rewritten in Go; the contract is
+`openspec/changes/go-analyze/`, and the TypeScript tree stays frozen until hook-kit moves.
+
+| We build | We do not build |
+| --- | --- |
+| A report of what would run | A decision to allow or deny (hook-kit) |
+| The shape of a command line: which options exist, which take a value, where a nested command sits | The meaning of a command: what is dangerous, sensitive or wanted (hook-kit) |
+| Facts with their place: "program P opened path X", "word W is not fixed by the text" | Verdicts: "malicious", "safe", a risk score |
+| The mechanism of a trap or a watch on a path, given as input | The list of paths worth trapping; the default profile is hook-kit's |
+| One pure call: same text, same result, no process, no file, no network, no environment | An antivirus, a sandbox product, a policy engine, an agent harness |
+| One exception to "runs nothing": `run-in-mvm`, which runs the text inside a micro virtual machine with no network, only after the guard has judged the static result and found it neither passed nor blocked | Any other way of running anything, and any fallback that runs on the host |
+
+**Enforce this table strictly.** When a request, a review finding or your own idea would move
+something from the right column into shell-ast, do not build it. Say which row it crosses and
+where it belongs instead. Build it here only when the person gives a reason that holds against the
+row, and then change this table in the same commit, so the table never lies. A convenience
+("it is easier to ship the list with the binary") is not such a reason.
+
 ## Commands
 
 ```bash
@@ -108,9 +130,10 @@ Source-side `bun test` is NOT sufficient — it runs against `src/`, not the bun
 
 ## Scope boundaries (the things shell-ast does NOT do)
 
-Read [`docs/IDEOLOGY.md`](./docs/IDEOLOGY.md) section "Where each project stops" for the full list with rationale. Quick rejects:
+The table in "What we build and what we do not" decides. Where the list below or
+[`docs/IDEOLOGY.md`](./docs/IDEOLOGY.md) says otherwise, the table wins. Quick rejects:
 
-- **Per-tool semantic schemas** (gcc / git / docker / kubectl) — hook-kit's job.
+- **What a tool's command means** (gcc / git / docker / kubectl) — hook-kit's job. The shape of its command line is ours, as a command spec.
 - **`Role` vocabulary** (`fs-read`, `fs-write`, `fs-cwd`, …) — consumer tags whatever they want.
 - **Fluent `Query<T>` chain class** — native `Array.prototype` + Iterator Helpers cover it.
 - ~~**`unwrapDeep` for chained wrappers**~~ — **SHIPPED v0.7.0** (`unwrapDeep` + `unwrapDeepParsed`). Closed [BUG-008](./docs/BUGS.md) / [#11](https://github.com/Questi0nM4rk/shell-ast/issues/11). Postmortem of the two-release deferral is the canonical worked example for how NOT to defer features — see memory `feedback_dont_conflate_deferred_with_rejected.md` and `feedback_verify_escape_hatch_claims.md`.
