@@ -14,7 +14,7 @@ import (
 
 // corpusGroup is the task group of openspec/changes/go-analyze/tasks.md the code has reached.
 // A row of testdata/corpus.jsonl is active when its "since" is not above it.
-const corpusGroup = 1
+const corpusGroup = 2
 
 type wantExec struct {
 	Program     *string             `json:"program"`
@@ -48,7 +48,7 @@ type corpusRow struct {
 	Error *wantError        `json:"error"`
 }
 
-func readCorpus(t *testing.T) []corpusRow {
+func readCorpus(t testing.TB) []corpusRow {
 	t.Helper()
 	data, err := os.ReadFile("testdata/corpus.jsonl")
 	if err != nil {

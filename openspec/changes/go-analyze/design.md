@@ -41,27 +41,30 @@ See proposal.md for the motivation. The state this design starts from:
 
 ```
 shellast.go, types.go       package shellast: Analyze, Options, Execution, Reason, Spec
-internal/walk/              the text as executions in order, with spans and context
-internal/resolve/           the dry run: what the text fixes
-internal/argv/              one command's words against a spec: options, operands, subcommand
-internal/unwrap/            the nested command of a wrapper, and wrappers that split by own rules
-internal/specs/             the built-in specs, as Go values
+walk.go                     the text as executions in order, with spans and context
+words.go, resolve.go        what the text fixes: one word, then the state between commands
+argv.go                     one command's words against a spec: options, operands, subcommand
+unwrap.go                   the nested command of a wrapper, and wrappers that split by own rules
+specs.go                    the built-in specs, as Go values
 cmd/shell-ast/              the binary; cmd/shell-ast/internal/kit/ is the qsm-stack kit
 testdata/corpus.jsonl       text, options, expected analysis
 testdata/words/             word splits recorded from real programs
 testdata/fuzz/              seeds and saved crashers
 ```
 
-The public surface is five names. Everything else is under `internal/`, so it can change without
-an API break. Alternative considered: one flat package. Rejected because the import rules and the
-tests are per package, and four of the five parts can be tested without the others.
+One package. Only the names of the contract are exported; the rest is unexported, so it can change
+without an API break. Changed while applying group 2: the first plan put each part in a package
+under `internal/`. Those packages would need the public types (`Execution`, `Reason`, `Value`), and
+the root package imports them, which is an import cycle. The way round it, public aliases to types
+of an internal package, hides the types' own documentation and adds a package that exists only for
+the cycle. The parts stay apart as files, and the corpus tests each through the one entry point.
 
 ### One pass with a known-state flag, not two analyses
 
-`internal/walk` visits the tree in the order the shell would run it. `internal/resolve` rides
+`walk.go` visits the tree in the order the shell would run it. The state of `resolve.go` rides
 along and holds what is known: the values of variables and a flag, "the state is known". Each
 simple command is expanded with `mvdan.cc/sh/v3/expand` against that state, then handed to
-`internal/argv`.
+`argv.go`.
 
 The flag drops, with a reason at that place, at the first of: a command substitution whose command
 is not a pure builtin, an exit status that `&&`, `||`, `if`, `while` or `until` depends on and that
@@ -90,7 +93,7 @@ result does not change. Positional parameters and special parameters (`$?`, `$$`
 
 ### Specs are Go values, and JSON has the same shape
 
-A `Spec` is a struct with JSON tags. The built-in set is a slice of literals in `internal/specs`,
+A `Spec` is a struct with JSON tags. The built-in set is a slice of literals in `specs.go`,
 checked by the compiler. A caller's specs arrive as the same struct, from Go or from JSON read by
 the binary. Validation is one function used for both, run once when the package's set is built
 (a broken built-in fails the first test) and at each call for a caller's set. Alternative

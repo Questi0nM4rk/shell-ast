@@ -48,7 +48,7 @@ None. This repository had no spec before this change.
 
 ## Impact
 
-- New Go code at the module root, under `internal/` and under `cmd/shell-ast/`. `go.mod` keeps
+- New Go code at the module root and under `cmd/shell-ast/`. `go.mod` keeps
   `mvdan.cc/sh/v3` as its one library dependency; the packages `expand` and `interp` of that module
   bring `golang.org/x/sys` and `golang.org/x/term` in as indirect modules.
 - `processor/`, `src/`, `tests/`, `dist/` and `package.json` are not changed.

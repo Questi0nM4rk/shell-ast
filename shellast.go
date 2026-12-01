@@ -3,15 +3,20 @@
 // says so, with a code and the place. It runs nothing and decides nothing.
 package shellast
 
+import "mvdan.cc/sh/v3/syntax"
+
 // Shells lists the shell names a call accepts.
 func Shells() []string { return []string{"bash", "posix"} }
 
 // Analyze returns one execution for every program the text would run, in text order.
-func Analyze(_ string, opts Options) ([]Execution, error) {
-	return nil, &Error{
-		Code:    ShellUnsupported,
-		Message: "shell " + quote(opts.Shell) + " is not supported; use bash or posix",
+func Analyze(text string, opts Options) ([]Execution, error) {
+	file, err := parse(text, opts.Shell)
+	if err != nil {
+		return nil, err
 	}
+	a := &analyzer{src: text, out: []Execution{}, funcs: map[string]*syntax.FuncDecl{}}
+	a.stmts(file.Stmts)
+	return a.out, nil
 }
 
 func quote(s string) string { return "\"" + s + "\"" }

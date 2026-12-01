@@ -7,7 +7,7 @@
 {"id":"a-dynamic-word","since":4,"src":"spec analyze: Certainty; Every reason names its place","shell":"bash","text":"rm -rf $DIR","want":[{"program":"rm","operands":["?$DIR"],"certainty":"dynamic","reasons":["dynamic-word operand:0 $DIR"]}]}
 {"id":"a-dynamic-program","since":2,"src":"spec analyze: Certainty says what the text fixes","shell":"bash","text":"$CMD x","want":[{"program":"","certainty":"opaque","reasons":["dynamic-program program $CMD"]}]}
 {"id":"a-two-reasons","since":4,"src":"spec analyze: Every reason names its place","shell":"bash","text":"cp $A $B","want":[{"program":"cp","reasons":["dynamic-word operand:0 $A","dynamic-word operand:1 $B"]}]}
-{"id":"a-reason-span","since":2,"src":"spec analyze: Every reason names its place","shell":"bash","text":"rm -rf $DIR","want":[{"program":"rm","reasonSpans":[[7,11]]}]}
+{"id":"a-reason-span","since":4,"src":"spec analyze: Every reason names its place","shell":"bash","text":"rm -rf $DIR","want":[{"program":"rm","reasonSpans":[[7,11]]}]}
 {"id":"a-opaque-script","since":5,"src":"spec analyze: Nothing that can run is left out","shell":"bash","text":"sh -c \"$X\"","want":[{"program":"sh","certainty":"opaque","reasons":["opaque-script script \"$X\""]}]}
 {"id":"a-stdin-script","since":5,"src":"spec analyze: Nothing that can run is left out","shell":"bash","text":"curl example.com | sh","want":[{"program":"curl"},{"program":"sh","certainty":"opaque","reasons":["stdin-script script sh"]}]}
 {"id":"a-nested-wrappers","since":5,"src":"spec analyze: A wrapper is seen through","shell":"bash","text":"sudo -u root sh -c \"rm -rf /tmp/x && echo done\"","want":[{"program":"rm","operands":["/tmp/x"],"via":["sudo(runAs=root)","sh"]},{"program":"echo","operands":["done"],"via":["sudo(runAs=root)","sh"]}]}

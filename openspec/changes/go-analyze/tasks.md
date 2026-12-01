@@ -20,14 +20,14 @@ line names its files and its proof.
 
 ## 2. Plain commands
 
-- [ ] 2.1 `internal/walk`: parse with the named shell, every simple command as an execution in
+- [x] 2.1 `walk.go`: parse with the named shell, every simple command as an execution in
       text order with span and context, redirects as `io`, prefix assignments as `env`, errors
       `parse-syntax` and `parse-size`. Blocked by 1.3. Proof: corpus rows of analyze "One call
       reports every execution", "A text that cannot be read", "The shell is named".
-- [ ] 2.2 Words without state: a literal word is known, any expansion is `dynamic-word` or
+- [x] 2.2 Words without state: a literal word is known, any expansion is `dynamic-word` or
       `dynamic-program` with its span and place. Proof: rows of "Certainty", "Every reason names
       its place", and `$CMD x` is `opaque`.
-- [ ] 2.3 Fuzz target one (no panic) with corpus seeds, and the benchmark. Proof:
+- [x] 2.3 Fuzz target one (no panic) with corpus seeds, and the benchmark. Proof:
       `go test -run '^$' -fuzz FuzzAnalyze -fuzztime 20000x .` ends clean; the benchmark prints.
 
 ## 3. What the text fixes
@@ -35,7 +35,7 @@ line names its files and its proof.
 - [ ] 3.1 Measure first: does `expand` with an environment built only from `Options.Vars` read
       anything else. Proof: a test that sets `HOME` and `PATH` in the process and gets the same
       result; the finding is written into design.md if it differs from the assumption.
-- [ ] 3.2 `internal/resolve`: assignments, expansions of known values, brace expansion, the
+- [ ] 3.2 `resolve.go`: assignments, expansions of known values, brace expansion, the
       known-state flag and each of its drop conditions. Blocked by 2.2. Proof: rows of "What the
       text fixes is resolved" and "The call is pure".
 - [ ] 3.3 Loops over literal lists, constant conditions, the step limit. Proof: the `for` row, the
@@ -51,7 +51,7 @@ line names its files and its proof.
 
 - [ ] 4.1 `Spec` and its validation, one function for built-in and caller's sets. Proof: rows of
       command-specs "A caller's spec" including the refused spec with its field path.
-- [ ] 4.2 `internal/argv`: clusters, attached and separate values, long options with `=`, `--`,
+- [ ] 4.2 `argv.go`: clusters, attached and separate values, long options with `=`, `--`,
       stop or permute by dialect, subcommands. Blocked by 4.1. Proof: rows of "Every spelling",
       "The end of options", "Subcommands".
 - [ ] 4.3 Prefixes for `gnu`, `no-spec`, `unknown-option`. Proof: rows of those three requirements.
@@ -60,7 +60,7 @@ line names its files and its proof.
 
 ## 5. Wrappers
 
-- [ ] 5.1 `internal/unwrap` with the five kinds of nested command; `sudo`, `env`, `sh -c`, `xargs`,
+- [ ] 5.1 `unwrap.go` with the five kinds of nested command; `sudo`, `env`, `sh -c`, `xargs`,
       `find -exec` first. Blocked by 4.2. Proof: rows of analyze "A wrapper is seen through" and
       "Nothing that can run is left out".
 - [ ] 5.2 The split of `env -S` by env's own rules, with `tests/fixtures/env-split.jsonl` moved to
