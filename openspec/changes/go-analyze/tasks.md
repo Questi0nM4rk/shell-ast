@@ -5,15 +5,15 @@ line names its files and its proof.
 
 ## 1. The stack and the empty contract
 
-- [ ] 1.1 Run `qsm-stack init` as an existing repository, Go only, kinds `library` and `cli`,
+- [x] 1.1 Run `qsm-stack init` as an existing repository, Go only, kinds `library` and `cli`,
       profile `strict`, hooks installed. Files: `.golangci.json`, `.qsm-stack/gates.json`,
       `.markdownlint-cli2.yaml`, `.yamllint.yaml`, `taplo.toml`. Proof: no existing file changes
       (checksums before and after), first `check` is `ok`.
-- [ ] 1.2 Add by hand to `.golangci.json`: `mvdan.cc/sh/v3` allowed in `library`, the
+- [x] 1.2 Add by hand to `.golangci.json`: `mvdan.cc/sh/v3` allowed in `library`, the
       `library-tests` rule with go-cmp, the purity deny-list and forbidigo patterns, the exclusion
       of `processor/`. Proof: a scratch file importing `os/exec`, one calling `time.Now` and a test
       importing testify are each one finding; all three removed again.
-- [ ] 1.3 `types.go`, `shellast.go`: the public types with JSON tags and `Analyze` returning
+- [x] 1.3 `types.go`, `shellast.go`: the public types with JSON tags and `Analyze` returning
       `shell-unsupported` for every shell. `testdata/corpus.jsonl` with the scenario rows of the
       three specs, and the test that reads it, skipping rows by a `since` group number. Proof: the
       test runs, 0 rows active, the JSON of one hand-built `Execution` matches a golden line.
