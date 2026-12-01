@@ -44,7 +44,7 @@ func (a *analyzer) fields(w *syntax.Word) []Value {
 // single is a word that the shell does not split: the value of an assignment, the target of a
 // redirect.
 func (a *analyzer) single(w *syntax.Word) Value {
-	if a.fixed(w) {
+	if a.fixed(w) && !laterTilde(w.Parts) {
 		if text, err := expand.Literal(a.config(), w); err == nil {
 			return Value{Kind: Literal, Text: text}
 		}
@@ -109,11 +109,43 @@ func (a *analyzer) expansionsFixed(w *syntax.Word) bool {
 }
 
 func (a *analyzer) paramFixed(p *syntax.ParamExp) bool {
-	if p.Param == nil || p.Excl || p.Names != 0 || p.Index != nil {
+	if p.Param == nil || p.Excl || p.Names != 0 || p.Index != nil || nestedTilde(p) {
 		return false
 	}
 	_, known := a.st.vars[p.Param.Value]
 	return known
+}
+
+// laterTilde reports a tilde that is not the first character of a word. In the value of an
+// assignment the shell expands one after a colon too, and which user it names is not in the text.
+func laterTilde(parts []syntax.WordPart) bool {
+	for i, part := range parts {
+		lit, ok := part.(*syntax.Lit)
+		if !ok {
+			continue
+		}
+		rest := lit.Value
+		if i == 0 && strings.HasPrefix(rest, "~") {
+			rest = rest[1:]
+		}
+		if strings.Contains(rest, "~") {
+			return true
+		}
+	}
+	return false
+}
+
+// nestedTilde reports a tilde in a word inside an expansion, such as the default of ${X:-~user}.
+// The shell expands it there, and a user's home directory is not in the text.
+func nestedTilde(p *syntax.ParamExp) bool {
+	found := false
+	syntax.Walk(p, func(n syntax.Node) bool {
+		if lit, ok := n.(*syntax.Lit); ok && lit != p.Param && strings.Contains(lit.Value, "~") {
+			found = true
+		}
+		return !found
+	})
+	return found
 }
 
 func unquotedParam(parts []syntax.WordPart) bool {
